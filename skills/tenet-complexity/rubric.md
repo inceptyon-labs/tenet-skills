@@ -24,6 +24,8 @@ function is not by itself a security hole, data loss or an outage.
 
 Test files (`*.test.*`, `*.spec.*`, `*_test.*`, `test_*.*`) are exempt from COMP-004.
 
+Files in `scripts/`, `evals/` and `bench/` folders are exempt from every rule unless the product runs them (`SKILL.md`, Step 1).
+
 ### Info Observations (no score impact)
 
 | ID | Condition | Reported As |
@@ -59,6 +61,7 @@ Test files (`*.test.*`, `*.spec.*`, `*_test.*`, `test_*.*`) are exempt from COMP
 ## Edge Cases
 
 - **Empty repository or no source files:** Set `score: null`, `applicable: false`.
+- **Only `scripts/`, `evals/` or `bench/` code:** Those folders are the product. Measure them.
 - **Only generated/vendored code:** Set `score: null`, `applicable: false`, note in `notes`.
 - **Mixed toolchain/heuristic coverage:** Report both, tag confidence accordingly, prefer deterministic when overlapping.
 - **Findings cap exceeded (>50):** Keep all major, then minor, then info. State the omitted count in `notes`.

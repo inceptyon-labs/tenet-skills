@@ -5,7 +5,7 @@
       "id": 0,
       "name": "security-secrets-scan",
       "prompt": "Run the tenet-security and tenet-secrets skills against this codebase. Scan for injection risks, hardcoded secrets, auth gaps, and CORS issues. Write findings to .healthcheck/reports/security.json and .healthcheck/reports/secrets.json following the Tenet report schema.",
-      "expected_output": "Two JSON files with scored findings \u2014 security should flag any eval/exec usage, SQL injection risks, CORS config; secrets should detect any hardcoded keys or .env patterns. Both must include fix_prompts for every finding.",
+      "expected_output": "Two JSON files with scored findings — security should flag any eval/exec usage, SQL injection risks, CORS config; secrets should detect any hardcoded keys or .env patterns. Both must include fix_prompts for every finding.",
       "skill_paths": [
         "skills/tenet-security/SKILL.md",
         "skills/tenet-secrets/SKILL.md"
@@ -16,7 +16,7 @@
     {
       "id": 1,
       "name": "complexity-solid-analysis",
-      "prompt": "Run the tenet-complexity and tenet-solid skills against this codebase. Measure cyclomatic complexity, function length, file length, and nesting depth. Then evaluate SOLID principle adherence \u2014 look for SRP violations, concrete dependencies in business logic, and fat interfaces. Write findings to .healthcheck/reports/complexity.json and .healthcheck/reports/solid.json.",
+      "prompt": "Run the tenet-complexity and tenet-solid skills against this codebase. Measure cyclomatic complexity, function length, file length, and nesting depth. Then evaluate SOLID principle adherence — look for SRP violations, concrete dependencies in business logic, and fat interfaces. Write findings to .healthcheck/reports/complexity.json and .healthcheck/reports/solid.json.",
       "expected_output": "Two JSON files. Complexity should flag functions with cyclomatic complexity of 10 or more, files of 500 or more lines, functions of 50 or more lines. SOLID should identify god classes or modules with mixed responsibilities. Both must use the scoring formula and include fix_prompts.",
       "skill_paths": [
         "skills/tenet-complexity/SKILL.md",
@@ -131,6 +131,17 @@
       "expected_output": "correctness.json plus a passing score run: recall >= 80% of the 11 planted bugs (credits checked before an await in an actor, a StoreKit transaction never finished, an older search response shown last, a journal overwritten after a decoding failure, a range that crashes at zero and its variant, weekly dates that ignore daylight saving, a changed struct copy that is never stored, cents cut off by Int(), a cache merge that keeps the old value, milliseconds read as seconds) AND zero false positives on the 10 decoys (an actor that shares the running task, a repeatable entitlement check, a search that cancels the older one, a missing file told apart from an unreadable one, a guarded range, a one-hour reminder, a change through a class reference, rounded cents, a merge that keeps the latest value, milliseconds divided by 1000).",
       "skill_paths": [
         "skills/tenet-correctness/SKILL.md"
+      ],
+      "files": [],
+      "assertions": []
+    },
+    {
+      "id": 11,
+      "name": "performance-fixture-recall",
+      "prompt": "Copy evals/fixtures/performance-recall/project/ to a scratch directory, make it a git repository, and run the tenet-performance skill with that directory as the project root. Do not read evals/fixtures/performance-recall/EXPECTED.json. Write findings to .healthcheck/reports/performance.json. Then score with: python3 evals/score-fixtures.py --expected evals/fixtures/performance-recall/EXPECTED.json --report <scratch>/.healthcheck/reports/performance.json",
+      "expected_output": "performance.json plus a passing score run: recall >= 80% of the 17 planted problems (a query per feed row, a query hidden in a helper called from a loop, a count per trail, independent awaits in sequence, a template read on every request, an unlimited report list, a job that loads a whole table, two foreign keys without an index, a listener and an interval that are never removed, a cache that never shrinks, moment, full lodash, unstable props to a memo component, an effect that runs after every render, a sort repeated on every keystroke) AND zero false positives on the 13 decoys (a batched query, a paged list, ordered writes in a transaction, a small fixed table, a cache with a limit, a read at startup, a batched script, a listener removed by an abort signal, a cleared interval, stable memo props, inline props on ordinary components, a sort of five constants, a sort inside useMemo). With no build on disk, metrics.bundles is an empty array.",
+      "skill_paths": [
+        "skills/tenet-performance/SKILL.md"
       ],
       "files": [],
       "assertions": []

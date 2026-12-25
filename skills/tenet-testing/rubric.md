@@ -9,6 +9,19 @@ score = max(0, min(100, int(score + 0.5)))  # Arithmetic rounding, not banker's 
 
 Info findings do NOT affect the score.
 
+**Ceilings.** Each rule is reported once, however much code it covers, so deductions alone would give a
+project with no tests 95. After the deductions, lower the score to the ceiling of every rule reported:
+
+| Rule reported | Highest score |
+|---|---|
+| `TEST-020` no tests | 20 |
+| `TEST-053` only E2E tests | 40 |
+| `TEST-002` line coverage under 30% | 50 |
+| `TEST-022` ratio under 0.2, when there is no coverage report | 60 |
+
+When several apply, use the lowest. A suppressed finding sets no ceiling. Record the ceiling used in
+`metrics.score_ceiling` (`null` when none applied) and name its rule in `notes`.
+
 Mutation testing has special Phase 1 / Phase 2 handling:
 - **Phase 1 (`mode = "informational"`):** mutation results are reported in metrics, notes, and actionable `info` findings only.
 - **Phase 2 (`mode = "bonus"`):** strong mutation results may add a small configured bonus to the testing score after normal deductions. Weak, missing, stale, or malformed mutation results never subtract points.
@@ -152,8 +165,9 @@ Test categories:
 | `TEST-050` | Has API routes or database access and more than 10 source files, but no integration or E2E tests | `minor` |
 | `TEST-051` | Has a UI layer (web, SwiftUI or Flutter) but no E2E tests | `minor` |
 | `TEST-052` | Both `TEST-050` and `TEST-051` apply | `major` |
+| `TEST-053` | Has more than 10 source files, and every test is an E2E test: no unit and no integration tests | `major` |
 
-`TEST-052` replaces the other two. Missing smoke tests belong to `tenet-release-ops`.
+`TEST-052` replaces `TEST-050` and `TEST-051`. `TEST-053` is reported on its own. Missing smoke tests belong to `tenet-release-ops`.
 
 **Confidence:** `heuristic`
 
@@ -193,6 +207,7 @@ Read the test body before reporting any of these. SKILL.md Step 6 lists what is 
 | `test_categories_missing` | List of expected but absent test categories |
 | `frameworks_detected` | List of test frameworks found (jest, vitest, pytest, etc.) |
 | `zero_coverage_files` | Count of source files with 0% coverage |
+| `score_ceiling` | The ceiling that applied, or null |
 | `mutation_available` | Whether a mutation testing report was found and parsed |
 | `mutation_provider` | Tool/provider name, e.g. muter, stryker, pit, mutmut |
 | `mutation_report_path` | Report path used for mutation metrics |

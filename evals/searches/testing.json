@@ -97,7 +97,7 @@
       "App/Cart.swift": "x", "AppTests/CartTests.swift": "x", "AppTests/Helpers.swift": "x",
       "lib/cart.dart": "x", "lib/cart.g.dart": "x", "test/cart_test.dart": "x",
       "api/cart.py": "x", "tests/test_cart.py": "x", "tests/conftest.py": "x",
-      "core/lib.rs": "#[cfg(test)]"
+      "design/prototypes/gen.py": "x", "core/lib.rs": "#[cfg(test)]"
     },
     "expect": ["test_files=6 source_files=6"]
   },

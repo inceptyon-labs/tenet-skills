@@ -85,13 +85,15 @@ highest severity that is acceptable, or `null` for "must not appear at all"). Th
 
 ---
 
-# Correctness and privacy fixtures
+# Correctness, privacy and performance fixtures
 
-`correctness-recall/`, `correctness-swift/` and `privacy-recall/` measure `tenet-correctness` and
-`tenet-privacy-data` the same way, with two differences from the security fixture:
+`correctness-recall/`, `correctness-swift/`, `privacy-recall/` and `performance-recall/` measure
+`tenet-correctness`, `tenet-privacy-data` and `tenet-performance` the same way, with these differences from the security fixture:
 
 - **The answer key is outside the scanned code.** Each fixture is `EXPECTED.json` plus a
   `project/` directory. Only `project/` is copied and scanned.
+- **`performance-recall/profile/` is not for the audit.** It holds the settings and test data with which
+  `evals/test-profile.py` runs `tenet-profile` on the same project.
 - **The code carries no plant or decoy markers.** The model being measured sees an ordinary small
   repository and nothing that names the bugs.
 
@@ -100,6 +102,7 @@ highest severity that is acceptable, or `null` for "must not appear at all"). Th
 | `correctness-recall` | 13 | 11 | Tracing across files: a caller contract (`cents` vs dollars, a nullable return), two invariants broken by one write site each, a variant of one bug in a second endpoint, a webhook with no dedupe, a refund issued before non-transactional writes |
 | `correctness-swift` | 11 | 10 | Swift behaviour: an actor that runs other calls during an `await`, a StoreKit transaction that is never finished, a changed struct copy, a range that crashes at zero, `try?` that hides an unreadable file, cents cut off by `Int(_:)`, plus a unit mismatch and a stale cache. The app type-checks in Swift 6 mode |
 | `privacy-recall` | 16 | 10 | Following a field into a sink: request logger, signup log, error reporter, analytics identify, chat webhook; plus a deletion path checked against the schema, reset tokens with no expiry, a consent setting nothing reads, an email in a URL, and an iOS API with no purpose string. The public website adds a policy with one false statement, missing and outdated services, an advertising pixel with no consent step, and a privacy manifest that leaves out location |
+| `performance-recall` | 17 | 13 | An API and a React app. A query hidden in a helper that a loop calls, a weekly job that loads a whole table, two foreign keys without an index (one read on a request path, one only scanned by a delete), a leaked listener and timer, a cache keyed by typed text, and a memo component that gets new props on every render. Both halves type-check |
 
 ## How to run
 
@@ -117,7 +120,8 @@ python3 evals/score-fixtures.py \
   --report   /tmp/tenet-fx/.healthcheck/reports/correctness.json
 ```
 
-Use `correctness-swift` the same way, and `privacy-recall` with `privacy-data.json`. The scorer credits a plant when a
+Use `correctness-swift` the same way, `privacy-recall` with `privacy-data.json`, and
+`performance-recall` with `performance.json`. The scorer credits a plant when a
 finding's `file` matches it, or when a finding names the file in its description, because a
 systemic finding lists its other occurrences there instead of repeating itself per file. A plant with
 `"match_rule": true` also needs the same `rule_id`, because its file holds more than one plant.
@@ -136,6 +140,8 @@ systemic finding lists its other occurrences there instead of repeating itself p
 | 2026-12-25 | correctness-recall | correctness 1.2.0 | opus | 13/13 | 0 | Repeated after the Swift changes. The run reported a contradiction about unknown server behaviour, fixed afterwards. |
 | 2026-12-25 | privacy-recall (public website added) | privacy-data 1.3.0 (draft) | opus | 16/16 | 0 | The scorer printed two decoy hits because two fixture pages shared the name `index.html`; one is renamed. The run reported missed searches (web tags, location, long log calls) and unclear rules for consent, manifests and blocked deletes, fixed afterwards. |
 | 2026-12-25 | privacy-recall | privacy-data 1.3.0 | opus | 16/16 | 0 | The run reported four problems that changed no finding (date of birth in two categories, a site whose only tracker is a pixel, "turn off" claims, no command for the route list), fixed afterwards. |
+| 2026-12-25 | performance-recall (first draft) | performance 1.3.0 (draft) | opus | 17/17 | 0 | The run reported six searches that missed code it found by reading (multi-line awaits, typed maps, queries in a helper, effect dependencies, deletes, heavy packages) and unclear rules, fixed afterwards with search cases. |
+| 2026-12-25 | performance-recall | performance 1.3.0 | opus | 17/17 | 0 | Every finding came from a search. The run reported that the index search left out unique constraints and primary keys, and two severities that did not match the rubric, fixed afterwards. One real defect has no rule: the share page loads comments it does not use. |
 
 These fixtures are small enough that every file is read, so they measure detection and
 calibration, not review-set selection or coverage rotation.

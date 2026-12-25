@@ -37,6 +37,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CASES = os.path.join(ROOT, "evals", "searches")
 ENV = {
     **os.environ,
+    "PLUGIN_ROOT": ROOT,
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_SYSTEM": os.devnull,
     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
@@ -60,14 +61,20 @@ def blocks(path):
     return out
 
 
+def open_quote(text):
+    """True when the text ends inside single quotes: an awk program that goes on over the next lines."""
+    skip = re.compile(r"""\\.|"(?:\\.|[^"\\])*"|'[^']*'|(?:(?<=\s)|^)\#[^\n]*""", re.S | re.M)
+    return "'" in skip.sub("", text)
+
+
 def commands(block):
-    """Split a block into commands, joining backslash and trailing-pipe continuations."""
+    """Split a block into commands, joining backslash, trailing-pipe and open-quote continuations."""
     out, buf = [], ""
     for line in block.splitlines():
         if not buf and (not line.strip() or line.strip().startswith("#")):
             continue
         buf += line + "\n"
-        if re.search(r"(\\|\||&&)\s*$", line):
+        if re.search(r"(\\|\||&&)\s*$", line) or open_quote(buf):
             continue
         out.append(buf.strip())
         buf = ""
@@ -171,6 +178,7 @@ def main():
     for skill in sorted(os.listdir(os.path.join(ROOT, "skills"))):
         if not only or skill.removeprefix("tenet-") in only:
             docs += [os.path.join(ROOT, "skills", skill, f) for f in ("SKILL.md", "rubric.md")]
+    docs = [d for d in docs if os.path.exists(d)]  # tenet-profile reports no findings and has no rubric
     cases = []
     unknown = {n for n in only if not os.path.isdir(os.path.join(ROOT, "skills", "tenet-" + n))}
     for name in sorted(os.listdir(CASES)) if os.path.isdir(CASES) else []:

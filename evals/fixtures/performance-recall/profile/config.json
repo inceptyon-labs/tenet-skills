@@ -1,0 +1,23 @@
+{
+  "api": {
+    "cwd": "api",
+    "start": "tsx src/server.ts",
+    "env": { "DATABASE_URL": "{databaseUrl}" },
+    "ready": "/api/regions",
+    "database": { "type": "postgres", "schema": [".perf/schema.sql"], "seed": ".perf/seed.sql" },
+    "headers": { "authorization": "Bearer local-token" },
+    "requests": [
+      { "name": "Feed", "path": "/api/feed" },
+      { "name": "Regions", "path": "/api/regions" },
+      { "name": "Trails of a region", "path": "/api/regions/2/trails" },
+      { "name": "Reports of a trail", "path": "/api/trails/1/reports" },
+      { "name": "Gallery of a trail", "path": "/api/trails/1/gallery" },
+      { "name": "One report", "path": "/api/reports/2" },
+      { "name": "Home", "path": "/api/me/home" },
+      { "name": "History", "path": "/api/me/history" },
+      { "name": "Export", "path": "/api/me/trails/1/export" },
+      { "name": "Share page", "path": "/share/2" }
+    ],
+    "leftOut": ["/api/me/places and /api/me/elevation call an outside service"]
+  }
+}

@@ -268,6 +268,8 @@ Dashboard compatibility contract:
 - `dimensions[].checks` drives each dimension's **What was tested** section. If this array is missing or empty, the dashboard falls back to a generic "This skill did not report a structured list of checks" message.
 - `dimensions[key="testing"].metrics.mutation_*` drives the dedicated **Mutation Testing** panel that appears below the dimension table.
 - `dimensions[key="accessibility"].metrics.ux_review_*` and its `UX review` check carry the newest UX review. The dashboard shows the check under **What was tested**.
+- `dimensions[key="performance"].metrics.bundles` and its `Bundle size` checks carry the measured size of each frontend build. Copy them unchanged.
+- `dimensions[key="performance"].metrics.profile` and its `Speed test` checks carry the newest `tenet-profile` run. Copy them unchanged.
 - `findings[].dimension` is required. Set it to the `key` of the report the finding came from.
 - `findings[].rule` is the rule ID the dashboard shows and searches. The dimension reports call it `rule_id`, which the dashboard drops, so copy each `rule_id` into `rule` and keep both. Leave `rule` out when there is no ID; `null` is rejected.
 
@@ -448,6 +450,8 @@ Dashboard upload skipped — set these environment variables to enable:
 Toolchain: semgrep ✓  gitleaks ✓  eslint ✓  npm_audit ✓  (4/6 tools ran)
 Mutation: muter 78.8% good (104/132 detected, 28 survived)  mode=informational
 UX review: 67 (Fair) on 2026-01-15, 12 commits ago  not in the score
+Bundle: apps/web 157 kB first load, 168 kB total (+12 kB), built 2026-01-15, 6 commits ago  not in the score
+Speed: 37 routes, slowest Orders 10 ms → 382 ms with 10x data, 1 failed; 5 pages, lowest score 90  2026-01-15, 12 commits ago  not in the score
 Report: .healthcheck/reports/final-report.json
 Dashboard: http://localhost:8787/projects/my-project
 ```
@@ -458,6 +462,13 @@ when any dimension failed.
 Only print the Mutation line when the testing dimension includes `metrics.mutation_available = true`. If mutation mode is configured but no report is available, print a compact note such as `Mutation: no report found (informational)`.
 
 Only print the UX review line when Step 6 found a review.
+
+Print one Bundle line per entry in the performance dimension's `metrics.bundles`, and none when it is empty
+or missing. The change in brackets is `initial_js_kb` minus `previous.initial_js_kb`; when `initial_js_kb`
+is `null`, leave out the first load and compare `total_js_kb`. Leave the brackets out when `previous` is `null`.
+
+Print the Speed line only when the performance dimension's `metrics.profile` is not `null`. Leave out the
+part (`api` or `web`) that is `null`, and the failed count when it is 0. Never run `tenet-profile` from here.
 
 Delta is computed by comparing against `.healthcheck/reports/previous-report.json` if it exists. Before writing the new final report, copy the current one to `previous-report.json`.
 

@@ -277,7 +277,7 @@ Count test files and source files:
 ```bash
 TEST_RE='\.(test|spec|cy)\.[cm]?[jt]sx?$|(^|/)__tests__/.*\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.(py|go|dart|rb)$|_spec\.rb$|Tests?\.(swift|java|kt|cs)$|Spec\.(java|kt|swift)$|(^|/)tests/[^/]*\.rs$'
 SRC_RE='\.([cm]?[jt]sx?|py|go|java|kt|rb|rs|cs|swift|dart|svelte|vue|php)$'
-SKIP_RE='\.d\.[cm]?ts$|\.config\.[cm]?[jt]s$|\.(g|freezed|gen|generated)\.|(^|/)(tests?|__tests__|__mocks__|mocks|fixtures|e2e|integration_test|migrations)/|Tests/'
+SKIP_RE='\.d\.[cm]?ts$|\.config\.[cm]?[jt]s$|\.(g|freezed|gen|generated)\.|(^|/)(tests?|__tests__|__mocks__|mocks|fixtures|e2e|integration_test|migrations|prototypes?|mockups?)/|Tests/'
 TEST_FILES=$(git ls-files | grep -cE "$TEST_RE")
 SOURCE_FILES=$(git ls-files | grep -E "$SRC_RE" | grep -vE "$TEST_RE" | grep -cvE "$SKIP_RE")
 RUST_INLINE=$(git grep -lF '#[cfg(test)]' -- '*.rs' | wc -l)
@@ -406,6 +406,9 @@ git grep -lP '</[A-Za-z]' -- '*.tsx' '*.jsx' '*.vue' '*.svelte'
 Report at most one of `TEST-050`, `TEST-051` and `TEST-052`; the rubric says which. Missing smoke tests
 belong to `tenet-release-ops`.
 
+Then check the other direction. If every test drives the built app from outside (Playwright, Cypress,
+`XCUIApplication`, `integration_test/`) and the project has more than 10 source files, report `TEST-053`.
+
 ### Step 6: Analyze Test Quality Signals
 
 A test that cannot fail is worse than no test, because it reports the code as covered. The searches
@@ -457,6 +460,10 @@ score = max(0, min(100, int(score + 0.5)))  # Arithmetic rounding, not banker's 
 
 Info findings do NOT affect the score.
 
+Then apply the ceilings in `rubric.md`: `score = min(score, ceiling)`, with the lowest ceiling of the
+rules reported. For example, a project with no tests has one critical finding, so 95 after deductions
+and 20 after the ceiling. Record the ceiling in `metrics.score_ceiling`.
+
 If `[testing.mutation].mode = "bonus"` and a valid mutation report has `mutation_score_pct >= minimum_score`, apply the configured bonus after the standard score calculation:
 
 ```
@@ -474,7 +481,7 @@ Write the dimension report to `.healthcheck/reports/testing.json`:
   "key": "testing",
   "score": 97,
   "weight": 1.1,
-  "skill_version": "1.1.0",
+  "skill_version": "1.2.0",
   "applicable": true,
   "notes": "1 major, 3 minor, 1 info. Line coverage 42%, ratio 0.55. 4 of 12 critical-path files have no test. 3 skipped tests, oldest 61 days. API routes have unit tests only.",
   "metrics": {

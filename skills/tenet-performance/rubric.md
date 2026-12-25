@@ -4,6 +4,10 @@
 
 Start at **100**, subtract: `5 x critical + 2 x major + 0.5 x minor`. Floor 0, ceil 100, round to integer. Info findings do NOT affect the score.
 
+The severities below already reflect the path. Do not add the critical-path escalation from
+`shared/severity.md`; its systemic escalation (same defect in 5+ files) still applies. Use the confidence
+in the table.
+
 ## Finding Categories
 
 ### N+1 Query Patterns
@@ -31,14 +35,14 @@ Start at **100**, subtract: `5 x critical + 2 x major + 0.5 x minor`. Floor 0, c
 - Sync I/O in `*.config.js`, `*.config.ts`, `webpack.config.*`, `vite.config.*`
 - Sync I/O in `scripts/`, `bin/`, `migrations/`, `seeds/`
 - Sync I/O in test files (`*.test.*`, `*.spec.*`, `__tests__/`)
-- `existsSync` in conditional checks at module load time (common, acceptable pattern)
+- Any sync read at module load or server startup, which runs once (config, templates, certificates)
 
 ### Unbounded Queries
 
 | ID | Pattern | Severity | Confidence | Notes |
 |---|---|---|---|---|
 | PERF-012 | `SELECT * FROM table` with no WHERE/LIMIT in an API handler or scheduled job | major | native | Unbounded result set in request path |
-| PERF-013 | `.findMany()` / `.findAll()` / `.find({})` / Drizzle `.select().from()` with no limit in an API handler or scheduled job | major | native | ORM equivalent of above |
+| PERF-013 | `.findMany()` / `.findAll()` / `.find({})` / Drizzle `.select().from()` with no limit, and no filter that bounds the rows, in an API handler or scheduled job | major | native | ORM equivalent of above. Not for a small fixed table |
 | PERF-014 | `Model.objects.all()` without slicing in Django view | major | native | Returns full table |
 | PERF-015 | `SELECT *` in a bounded query (should list columns) | minor | native | Fetches columns nobody reads |
 | PERF-016 | Query without LIMIT in script/CLI tool | minor | heuristic | Less risky but still unbounded |
@@ -65,8 +69,8 @@ A unique constraint or primary key already has an index.
 
 | ID | Pattern | Severity | Confidence | Notes |
 |---|---|---|---|---|
-| PERF-023 | `moment` in dependencies | major | native | 329kB, replace with `date-fns` or `dayjs` |
-| PERF-024 | `lodash` (full) in dependencies without tree-shaking | major | native | 72kB, use `lodash-es` or built-in methods |
+| PERF-023 | `moment` in dependencies | major | native | 64 kB minified, 384 kB with every locale. Replace with `date-fns` or `dayjs` |
+| PERF-024 | `lodash` (full) in dependencies without tree-shaking | major | native | 74 kB minified. Use `lodash-es` or built-in methods |
 | PERF-025 | `aws-sdk` v2 in frontend dependencies | major | native | 3MB+, use `@aws-sdk/client-*` v3 |
 | PERF-026 | `@faker-js/faker` imported by shipped code | minor | native | Test data in the production bundle |
 | PERF-027 | No code splitting in a client-rendered project with >20 routes | minor | heuristic | Not for Next.js, SvelteKit or React Router framework mode, which split by route |
@@ -130,7 +134,9 @@ The report MUST include these metrics in the `metrics` object:
 | `missing_index_count` | integer | Missing indexes found |
 | `memory_leak_count` | integer | Memory leak patterns found |
 | `bundle_size_issues` | integer | Bundle size findings (0 if not frontend) |
+| `bundles` | object[] | Measured size of each app's existing production build, as printed by `bundle-size.mjs`. `[]` if there is none. Never affects the score |
 | `react_rerender_issues` | integer | React re-render findings (0 if not React or if React Compiler is enabled) |
+| `suppressed_count` | integer | Findings demoted by a suppression |
 | `languages_analyzed` | string[] | Languages that were scanned |
 
 ## Output Validated

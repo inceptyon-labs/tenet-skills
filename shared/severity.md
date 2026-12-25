@@ -53,7 +53,8 @@ All skills apply this formula consistently:
 1. Start at **100**
 2. Subtract: `5 × critical + 2 × major + 0.5 × minor`
 3. Floor at **0**, ceil at **100**, round to integer
-4. If dimension is not applicable: `score: null`, `applicable: false`
+4. Apply the score ceilings in the dimension's `rubric.md`, if it has any (`testing` does)
+5. If dimension is not applicable: `score: null`, `applicable: false`
 
 Info findings do NOT affect the score.
 

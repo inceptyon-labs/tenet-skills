@@ -15,6 +15,7 @@ The owner reports it even when it is not part of the current run.
 | Access control that is missing, or that crafted input gets around | `security` | correctness |
 | Missing or ignored lockfile, CI install that does not use the lockfile | `build-ci` | dependencies, supply-chain-license |
 | Known-vulnerable, stale, deprecated or unused package | `dependencies` | supply-chain-license, security |
+| Heavy package shipped to the browser that has a lighter replacement (`moment`, full `lodash`) | `performance` | dependencies |
 | Action or image not pinned to a digest or SHA; third-party install scripts; release-age cooldown; publishing credentials; license and SBOM | `supply-chain-license` | build-ci, security, dependencies |
 | The project's own installer or lifecycle hook runs remote or elevated commands | `security` | supply-chain-license, release-ops |
 | Firestore, Storage or Supabase access rules | `security` | infra-cloud, database-migrations |

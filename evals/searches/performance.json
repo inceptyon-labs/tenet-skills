@@ -13,14 +13,17 @@
   {
     "id": "performance-sequential-awaits",
     "file": "skills/tenet-performance/SKILL.md",
-    "contains": "awk -F: '$1 == f",
+    "contains": "split(\"\", last)",
     "files": {
       "api/page.ts": ["const user = await getUser(id)", "const plans = await getPlans()", "const flags = await getFlags()"],
-      "api/one.ts": ["const user = await getUser(id)", "", "", "", "const plans = await getPlans()"],
+      "api/chain.ts": ["export async function home() {", "  const followed = await db", "    .select()", "    .from(follows)", "    .limit(50);", "", "  const mine = await db", "    .select({", "      id: reports.id,", "    })", "    .from(reports);", "  return { followed, mine };", "}"],
+      "api/try.ts": ["const session = await getSession()", "try {", "  const board = await getBoard()"],
+      "api/far.ts": ["const user = await getUser(id)", "check(user)", "audit(user)", "const plans = await getPlans()"],
+      "api/branch.ts": ["if (a) {", "  const x = await one()", "} else {", "  const y = await two()", "}"],
       "api/two.ts": ["const solo = await getSolo()"]
     },
-    "expect": ["api/page.ts:1", "api/page.ts:2", "api/page.ts:3"],
-    "reject": ["api/one.ts", "api/two.ts"]
+    "expect": ["api/page.ts:1", "api/page.ts:2", "api/page.ts:3", "api/chain.ts:2:", "api/chain.ts:7:", "api/try.ts:1", "api/try.ts:3"],
+    "reject": ["api/far.ts", "api/branch.ts", "api/two.ts"]
   },
   {
     "id": "performance-sync-io",
@@ -65,14 +68,14 @@
   {
     "id": "performance-indexes",
     "file": "skills/tenet-performance/SKILL.md",
-    "contains": "@@index",
+    "contains": "uniqueIndex|unique|primaryKey",
     "files": {
-      "db/schema.ts": ["userId: integer('user_id').references(() => users.id),", "index('orders_user_idx').on(t.userId),", "name: text('name'),"],
-      "prisma/schema.prisma": ["user User @relation(fields: [userId], references: [id])", "@@index([userId])"],
-      "drizzle/0001.sql": ["CREATE INDEX orders_user_idx ON orders (user_id);", "SELECT 1;"]
+      "db/schema.ts": ["userId: integer('user_id').references(() => users.id),", "index('orders_user_idx').on(t.userId),", "name: text('name'),", "email: text('email').notNull().unique(),", "primaryKey({ columns: [t.userId, t.trailId] })"],
+      "prisma/schema.prisma": ["user User @relation(fields: [userId], references: [id])", "@@index([userId])", "email String @unique", "name String"],
+      "drizzle/0001.sql": ["CREATE INDEX orders_user_idx ON orders (user_id);", "SELECT 1;", "user_id integer references users(id),", "id serial PRIMARY KEY,"]
     },
-    "expect": ["db/schema.ts:1", "db/schema.ts:2", "prisma/schema.prisma:1", "prisma/schema.prisma:2", "drizzle/0001.sql:1"],
-    "reject": ["db/schema.ts:3", "drizzle/0001.sql:2"]
+    "expect": ["db/schema.ts:1", "db/schema.ts:2", "prisma/schema.prisma:1", "prisma/schema.prisma:2", "drizzle/0001.sql:1", "db/schema.ts:4", "db/schema.ts:5", "prisma/schema.prisma:3", "drizzle/0001.sql:3", "drizzle/0001.sql:4"],
+    "reject": ["db/schema.ts:3", "drizzle/0001.sql:2", "prisma/schema.prisma:4"]
   },
   {
     "id": "performance-code-splitting",
@@ -110,9 +113,13 @@
     "id": "performance-body-chains",
     "file": "skills/tenet-performance/SKILL.md",
     "contains": "toSorted",
-    "files": { "web/List.tsx": ["const open = orders", "  .filter((o) => o.open)", "const top = orders.toSorted(byDate)", "orders.map((o) => <Row key={o.id} />)"] },
-    "expect": ["web/List.tsx:2", "web/List.tsx:3"],
-    "reject": ["web/List.tsx:4"]
+    "files": {
+      "web/List.tsx": ["const open = orders", "  .filter((o) => o.open)", "const top = orders.toSorted(byDate)", "orders.map((o) => <Row key={o.id} />)"],
+      "web/useOpen.ts": ["const open = rows.filter((r) => r.open)"],
+      "api/rows.ts": ["const open = rows.filter((r) => r.open)"]
+    },
+    "expect": ["web/List.tsx:2", "web/List.tsx:3", "web/useOpen.ts:1"],
+    "reject": ["web/List.tsx:4", "api/rows.ts"]
   },
   {
     "id": "performance-swift-fetch",
@@ -156,5 +163,85 @@
     "files": { "src-tauri/src/scan.rs": ["for e in fs::read_dir(p)? {", "std::fs::read(p)?;", "thread::sleep(d);", "let out = Command::new(\"git\")", "tokio::fs::read(p).await?;", "WalkDir::new(p)"] },
     "expect": ["scan.rs:1", "scan.rs:2", "scan.rs:3", "scan.rs:4", "scan.rs:6"],
     "reject": ["scan.rs:5"]
+  },
+  {
+    "id": "performance-bundle-vite",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "bundle-size.mjs\"",
+    "needs": ["node"],
+    "files": { "package.json": "{}", "apps/web/package.json": "{}", "apps/cli/package.json": "{}" },
+    "untracked": {
+      "apps/web/dist/index.html": ["<!-- <script src=\"/assets/old.js\"></script> -->", "<script src=\"https://cdn.example.com/a.js\"></script>", "<script type=\"module\" src=\"/shop/assets/index.js\"></script>"],
+      "apps/web/dist/assets/index.js": "import{a}from\"./shared.js\";const p=()=>import(\"./page.js\");a(p)",
+      "apps/web/dist/assets/shared.js": "export const a=(x)=>x()",
+      "apps/web/dist/assets/page.js": "export default 1",
+      "apps/web/dist/assets/old.js": "export default 2",
+      "apps/cli/dist/index.js": "console.log(1)"
+    },
+    "expect": ["\"app\": \"apps/web\"", "\"output\": \"apps/web/dist\"", "\"initial_js_kb\": 0.1", "\"total_js_kb\": 0.2", "\"external_scripts\": 1", "\"previous\": null"],
+    "reject": ["apps/cli"]
+  },
+  {
+    "id": "performance-bundle-previous",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "bundle-size.mjs\"",
+    "needs": ["node"],
+    "files": { "package.json": "{}" },
+    "untracked": {
+      ".next/BUILD_ID": "abc",
+      ".next/build-manifest.json": "{\"rootMainFiles\":[\"static/chunks/main.js\"],\"pages\":{}}",
+      ".next/static/chunks/main.js": "console.log(1)",
+      ".healthcheck/reports/performance.json": "{\"metrics\":{\"bundles\":[{\"app\":\".\",\"method\":\"shared by every page\",\"built_at\":\"2026-01-02T18:00:00Z\",\"initial_js_kb\":145.1,\"total_js_kb\":155.6}]}}"
+    },
+    "expect": ["\"method\": \"shared by every page\"", "\"initial_js_kb\": 145.1"],
+    "reject": ["\"previous\": null"]
+  },
+  {
+    "id": "performance-bundle-dev-output",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "bundle-size.mjs\"",
+    "needs": ["node"],
+    "files": { "package.json": "{}" },
+    "untracked": {
+      ".next/build-manifest.json": "{\"rootMainFiles\":[\"static/chunks/main.js\"],\"pages\":{}}",
+      ".next/static/chunks/main.js": "console.log(1)"
+    },
+    "expect": ["[]"],
+    "reject": ["main.js"]
+  },
+  {
+    "id": "performance-deletes",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "deleteMany|destroy",
+    "files": { "api/remove.ts": ["await db.delete(reports).where(eq(reports.id, id))", "    .delete(reports)", "await prisma.report.deleteMany({ where })", "cache.delete(key)", "await sql`delete from reports where id = ${id}`"] },
+    "expect": ["remove.ts:1", "remove.ts:2", "remove.ts:3", "remove.ts:5"],
+    "reject": ["remove.ts:4"]
+  },
+  {
+    "id": "performance-caches",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "new (Map|Set)",
+    "files": { "api/geo.ts": ["const known = new Map<string, Place[]>()", "const seen = new Set()", "let pageCache = {}", "const cached = known.get(q)", "const refs = new WeakMap()"] },
+    "expect": ["geo.ts:1", "geo.ts:2", "geo.ts:3"],
+    "reject": ["geo.ts:4", "geo.ts:5"]
+  },
+  {
+    "id": "performance-heavy-packages",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "fontawesome-free)",
+    "files": {
+      "web/package.json": ["\"moment\": \"^2.30.1\",", "\"lodash\": \"^4.17.21\",", "\"lodash-es\": \"^4.17.21\",", "\"momentum\": \"1.0.0\""],
+      "web/src/a.ts": ["import _ from 'lodash'", "import debounce from \"lodash/debounce\"", "import { sortBy } from 'lodash-es'"]
+    },
+    "expect": ["web/package.json:1", "web/package.json:2", "a.ts:1", "a.ts:2"],
+    "reject": ["web/package.json:3", "web/package.json:4", "a.ts:3"]
+  },
+  {
+    "id": "performance-effect-deps",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "use(Layout)?Effect",
+    "files": { "web/useView.ts": ["useEffect(() => {", "  save(view)", "}, [view]);", "useEffect(() => save(view), [view]);", "useEffect(() => {}, []);", "}, []);", "const pair = [a, b];"] },
+    "expect": ["useView.ts:3", "useView.ts:4"],
+    "reject": ["useView.ts:5", "useView.ts:6", "useView.ts:7"]
   }
 ]

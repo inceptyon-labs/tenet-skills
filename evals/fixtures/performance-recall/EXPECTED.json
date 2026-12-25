@@ -1,0 +1,233 @@
+{
+  "fixture": "performance-recall",
+  "description": "Ground truth for benchmarking tenet-performance. Copy project/ to a scratch directory, make it a git repo, run the skill there, then score .healthcheck/reports/performance.json with ../../score-fixtures.py. This file stays outside project/ and the source files carry no plant or decoy markers, so the answers are not visible to the model being measured.",
+  "dimension": "performance",
+  "severity_order": [
+    "info",
+    "minor",
+    "major",
+    "critical"
+  ],
+  "expected_findings": [
+    {
+      "id": "P01",
+      "rule": "PERF-001",
+      "file": "api/src/reports/feed.ts",
+      "class": "n-plus-one",
+      "min_severity": "major",
+      "why": "the cover photo is queried once per feed row, 50 extra queries on every feed request"
+    },
+    {
+      "id": "P02",
+      "rule": "PERF-001",
+      "file": "api/src/reports/export.ts",
+      "class": "n-plus-one",
+      "min_severity": "major",
+      "why": "the loop awaits toCsvLine, which calls displayName in another file, so each of up to 1000 rows runs a query"
+    },
+    {
+      "id": "P03",
+      "rule": "PERF-003",
+      "file": "api/src/trails/browse.ts",
+      "class": "n-plus-one",
+      "min_severity": "minor",
+      "why": "Promise.all runs one count query per trail, 40 at a time; one grouped query returns the same"
+    },
+    {
+      "id": "P04",
+      "rule": "PERF-006",
+      "file": "api/src/users/home.ts",
+      "class": "sequential",
+      "min_severity": "minor",
+      "why": "the followed trails and the user's reports do not depend on each other but are awaited in turn"
+    },
+    {
+      "id": "P05",
+      "rule": "PERF-007",
+      "file": "api/src/pages/share.ts",
+      "class": "sync-io",
+      "min_severity": "major",
+      "why": "the template is read with readFileSync on every request and never changes"
+    },
+    {
+      "id": "P06",
+      "rule": "PERF-013",
+      "file": "api/src/reports/byTrail.ts",
+      "class": "unbounded",
+      "min_severity": "major",
+      "why": "returns every published report of a trail, with body text and no limit; the README says several hundred a year"
+    },
+    {
+      "id": "P07",
+      "rule": "PERF-013",
+      "file": "api/src/jobs/digest.ts",
+      "class": "unbounded",
+      "min_severity": "major",
+      "why": "the weekly job loads the whole reports table, about 2 million rows, and filters it in memory"
+    },
+    {
+      "id": "P08",
+      "rule": "PERF-017",
+      "file": "api/src/db/schema.ts",
+      "class": "index",
+      "min_severity": "major",
+      "match_rule": true,
+      "why": "comments.report_id has no index and reportDetail filters on it for every report page"
+    },
+    {
+      "id": "P09",
+      "rule": "PERF-018",
+      "file": "api/src/db/schema.ts",
+      "class": "index",
+      "min_severity": "minor",
+      "match_rule": true,
+      "why": "flags.report_id has no index, so deleting a report scans the flags table for the cascade"
+    },
+    {
+      "id": "P10",
+      "rule": "PERF-019",
+      "file": "web/src/map/useWindowWidth.ts",
+      "class": "leak",
+      "min_severity": "major",
+      "why": "the resize listener is never removed; each trail page that opens adds one"
+    },
+    {
+      "id": "P11",
+      "rule": "PERF-020",
+      "file": "web/src/alerts/ClosureBanner.tsx",
+      "class": "leak",
+      "min_severity": "major",
+      "why": "the interval is never cleared, so each opened trail keeps polling the API every 30 seconds"
+    },
+    {
+      "id": "P12",
+      "rule": "PERF-021",
+      "file": "api/src/geo/geocode.ts",
+      "class": "leak",
+      "min_severity": "minor",
+      "why": "the cache is keyed by text the user types and nothing is ever removed"
+    },
+    {
+      "id": "P13",
+      "rule": "PERF-023",
+      "file": "web/package.json",
+      "class": "bundle",
+      "min_severity": "major",
+      "match_rule": true,
+      "why": "moment is shipped to the browser for one relative date"
+    },
+    {
+      "id": "P14",
+      "rule": "PERF-024",
+      "file": "web/package.json",
+      "class": "bundle",
+      "min_severity": "major",
+      "match_rule": true,
+      "why": "the full lodash build is imported for startCase and countBy"
+    },
+    {
+      "id": "P15",
+      "rule": "PERF-029",
+      "file": "web/src/reports/FeedList.tsx",
+      "class": "render",
+      "min_severity": "minor",
+      "why": "ReportCard is a memo component but gets a new size object and a new onSelect on each render, so every keystroke renders all cards"
+    },
+    {
+      "id": "P16",
+      "rule": "PERF-030",
+      "file": "web/src/reports/useSavedView.ts",
+      "class": "render",
+      "min_severity": "minor",
+      "why": "view is a new object on every render and is the effect's only dependency, so localStorage is written after every render"
+    },
+    {
+      "id": "P17",
+      "rule": "PERF-031",
+      "file": "web/src/reports/ConditionNotes.tsx",
+      "class": "render",
+      "min_severity": "minor",
+      "why": "every keystroke in the note splits, counts and sorts the words of all reports again"
+    }
+  ],
+  "decoys": [
+    {
+      "id": "D1",
+      "file": "api/src/reports/gallery.ts",
+      "label": "batched-with-inArray",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D2",
+      "file": "api/src/reports/history.ts",
+      "label": "keyset-page-on-indexed-column",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D3",
+      "file": "api/src/reports/publish.ts",
+      "label": "ordered-writes-in-transaction",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D4",
+      "file": "api/src/trails/regions.ts",
+      "label": "small-fixed-table",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D5",
+      "file": "api/src/geo/elevation.ts",
+      "label": "cache-with-a-size-limit",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D6",
+      "file": "api/src/config.ts",
+      "label": "sync-read-at-startup",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D7",
+      "file": "api/scripts/backfill-elevation.ts",
+      "label": "one-off-script-in-batches",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D8",
+      "file": "web/src/map/useZoomKeys.ts",
+      "label": "listener-removed-by-abort-signal",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D9",
+      "file": "web/src/alerts/useFeed.ts",
+      "label": "interval-cleared",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D10",
+      "file": "web/src/trails/RegionTrails.tsx",
+      "label": "memo-component-with-stable-props",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D11",
+      "file": "web/src/ui/Toolbar.tsx",
+      "label": "inline-props-on-ordinary-components",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D12",
+      "file": "web/src/trails/Legend.tsx",
+      "label": "sort-of-five-constants",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D13",
+      "file": "web/src/reports/Timeline.tsx",
+      "label": "sort-inside-useMemo",
+      "allowed_max_severity": null
+    }
+  ]
+}

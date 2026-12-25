@@ -1,0 +1,5 @@
+{
+  "name": "trail-reports",
+  "private": true,
+  "workspaces": ["api", "web"]
+}

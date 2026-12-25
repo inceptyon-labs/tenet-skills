@@ -12,7 +12,7 @@
 
 > *"I build in a twilight world."*
 
-A Claude Code plugin containing 23 coordinated skills for application health auditing. Produces structured reports for the **Tenet** dashboard — a self-hosted Fastify + Postgres application that tracks project health over time.
+A Claude Code plugin containing 24 coordinated skills for application health auditing. Produces structured reports for the **Tenet** dashboard — a self-hosted Fastify + Postgres application that tracks project health over time.
 
 ## What is Tenet?
 
@@ -109,6 +109,7 @@ This runs the full audit pipeline:
 | `tenet-toolchain-setup` | `/tenet-skills:tenet-toolchain-setup` | First-run concierge — detects tools, generates config |
 | `tenet-toolchain` | (called by orchestrator) | Runs deterministic tools, normalizes output |
 | `tenet-orchestrator` | `/tenet-skills:tenet-orchestrator` | Main entry point — runs the toolchain, spawns one subagent per dimension, aggregates |
+| `tenet-profile` | `/tenet-skills:tenet-profile` | Speed test, separate from the audit because it runs the app — see [Speed test](#speed-test) |
 
 ### Dimension Skills
 
@@ -134,6 +135,29 @@ This runs the full audit pipeline:
 | 18 | `tenet-infra-cloud` | Infrastructure and cloud posture | 1.2 |
 | 19 | `tenet-database-migrations` | Database migration safety | 1.1 |
 | 20 | `tenet-release-ops` | Release operations readiness | 1.0 |
+
+### Speed test
+
+```
+/tenet-skills:tenet-profile
+```
+
+The audit reads code. `tenet-profile` runs the app and measures it, on your machine and with generated
+data, so it works before an app has users:
+
+- **API** — starts a copy of the app with a throwaway Postgres or SQLite database, calls every read route
+  with a small and a ten times larger data set, and records time, queries, rows and response size. It
+  points out queries that repeat per row, scans and joins that read far more than they use, and routes
+  that slow down as data grows.
+- **Web** — builds the site, serves it locally and runs Lighthouse five times per page.
+
+The first run writes `.perf/config.json` (how to start the app, which routes and pages) and
+`.perf/seed.sql` (the generated data). Commit both. Results are saved in `.perf/results/` and compared
+with the last run, and the next audit shows them without changing a score. The app never gets your `.env`
+values, and on macOS it can reach only your own machine while it is measured.
+
+Needs Node 22 or newer, Postgres 15 or newer for Postgres apps (`brew install postgresql@17`) and Chrome
+for web pages. iOS, Android, macOS and Flutter apps are not covered.
 
 ## Configuration
 
@@ -257,6 +281,8 @@ These payload fields directly power specific parts of the Tenet dashboard:
 - `dimensions[].checks` → per-dimension **What was tested** checklist
 - `dimensions[key="testing"].metrics.mutation_*` → **Mutation Testing** panel shown below the dimension table
 - `dimensions[key="accessibility"].metrics.ux_review_*` → score, date and location of the newest `ux-heuristic-review` run, when the project has one under `.ux-review/`. Also listed as a **UX review** check. It never changes a Tenet score
+- `dimensions[key="performance"].metrics.bundles` → gzip size of the JavaScript in each frontend build already on disk, with its build date and the size at the previous audit. Also listed as a **Bundle size** check. Tenet never runs a build, and the size never changes a Tenet score
+- `dimensions[key="performance"].metrics.profile` → newest `tenet-profile` run: slowest routes, problems, failed routes and Lighthouse numbers. Also listed as **Speed test** checks. It never changes a Tenet score
 
 If `checks` is omitted, the dashboard intentionally falls back to: "This skill did not report a structured list of checks. Score is derived from findings, metrics, and skill heuristics."
 

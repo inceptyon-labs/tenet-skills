@@ -82,6 +82,16 @@ Read .healthcheck/toolchain/lizard.json (if exists)
 
 Determine which languages are present and which toolchain outputs are available.
 
+**Leave out code that does not ship.** Skip files in a `scripts/`, `evals/`, `bench/` or `benchmarks/`
+folder (also `script/`, `eval/`, `benches/`) at the root of the repository or of a workspace package.
+They are not findings and do not count in the metrics, whether a tool measured them or not. The
+commands below filter them already; apply the same rule to the toolchain results in Step 2.
+
+Measure such a file anyway when the product runs it: a package `bin` or entry point names it, shipped
+code imports it, or it is copied into an image or app bundle and runs there. If the repository has no
+other source, these folders are the product, so measure them all (drop the last `grep` from the
+commands). Say in `notes` which folders were left out.
+
 ### Step 2: Consume Toolchain Metrics (Deterministic Path)
 
 For each available toolchain file, extract per-function complexity data:
@@ -105,7 +115,8 @@ jq -r --arg root "$(pwd -P)/" '.findings[]? | select(.category == "complexity") 
   | LC_ALL=C sort -u > .healthcheck/tmp/complexity-measured.txt
 git -c core.quotepath=off ls-files -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.svelte' '*.vue' '*.py' '*.go' '*.rs' '*.java' '*.kt' '*.swift' '*.dart' '*.c' '*.cc' '*.cpp' '*.rb' '*.php' '*.sh' \
   ':!*.min.js' ':!*.bundle.js' ':!*.d.ts' ':!*.generated.*' \
-  | LC_ALL=C sort | LC_ALL=C comm -23 - .healthcheck/tmp/complexity-measured.txt
+  | LC_ALL=C sort | LC_ALL=C comm -23 - .healthcheck/tmp/complexity-measured.txt \
+  | grep -viE '^((packages|apps|services|crates)/[^/]+/)?(scripts?|evals?|bench(es|marks?)?)/'
 ```
 
 ### Step 3: Heuristic Analysis (Fallback Path)
@@ -163,7 +174,8 @@ Count lines between function boundaries (excluding blank lines and comment-only 
 ```bash
 git ls-files -z -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.svelte' '*.vue' '*.py' '*.go' '*.rs' '*.java' '*.kt' '*.swift' '*.dart' '*.c' '*.cc' '*.cpp' '*.rb' '*.php' \
   ':!*.test.*' ':!*.spec.*' ':!*_test.*' ':(exclude,glob)**/test_*' ':!*Tests/*' ':!*.min.js' ':!*.bundle.js' ':!*.generated.*' \
-  | xargs -0 wc -l | awk '$1 >= 400 && $2 != "total"' | sort -rn
+  | xargs -0 wc -l | awk '$1 >= 400 && $2 != "total"' | sort -rn \
+  | grep -viE '^ *[0-9]+ ((packages|apps|services|crates)/[^/]+/)?(scripts?|evals?|bench(es|marks?)?)/'
 ```
 
 ### Step 4: Compute Cognitive Complexity
@@ -254,7 +266,7 @@ Write the dimension report to `.healthcheck/reports/complexity.json`:
   "key": "complexity",
   "score": 70,
   "weight": 1.1,
-  "skill_version": "1.1.0",
+  "skill_version": "1.2.0",
   "applicable": true,
   "notes": "Analyzed 342 functions across 47 files; 280 measured by eslint, 62 counted by hand. 9 major and 25 minor findings. Hotspot: src/orders/processor.ts (processOrder has cyclomatic complexity 23).",
   "metrics": { ... },
@@ -282,6 +294,7 @@ Write the dimension report to `.healthcheck/reports/complexity.json`:
 - **Scoring math is pure:** The score formula is arithmetic only — no LLM judgment in the number.
 - **Respect .gitignore:** Only analyze files tracked by git (`git ls-files`).
 - **Exclude generated code:** Skip files matching common generated patterns: `*.generated.*`, `*.min.js`, `*.bundle.js`, `dist/`, `build/`, `vendor/`, `node_modules/`, `__pycache__/`.
+- **Exclude code that does not ship:** Skip `scripts/`, `evals/` and `bench/` folders as described in Step 1.
 - **Exclude test files from file-length checks:** Test files (`*.test.*`, `*.spec.*`, `*_test.*`, `test_*.*`) are still checked for function complexity but are exempt from file-length findings (test files are naturally longer).
 - **Max findings cap:** Emit at most 50 findings. If more exist, keep all major, then minor, then info, sorted by severity descending then complexity value descending. Say in `notes` how many were omitted. The score uses the emitted findings.
 

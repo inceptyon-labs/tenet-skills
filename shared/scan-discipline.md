@@ -51,6 +51,21 @@ grep -rnE "PATTERN" \
 the shell argument limit on large repos. Use `git grep` instead, which walks tracked files
 internally.
 
+### Code that does not ship
+
+Prototypes and mockups (`prototype(s)/`, `mockup(s)/`, and other folders the README or `AGENTS.md`
+describes that way) are thrown away, not maintained. First check that no manifest, build file, CI
+workflow, release script or shipped source file builds, runs, imports or bundles anything in the folder.
+If one does, treat it as shipped. A mention in a comment or a license note does not count.
+
+- `secrets` and `supply-chain-license` still scan them: the files are in the repository.
+- `security` reports only what a developer who runs them is exposed to.
+- Every other dimension leaves them out of findings, metrics and ratios, including results the toolchain
+  already has for them. Name the folders left out in `notes`.
+
+This does not cover release, deploy, install and CI scripts. They handle credentials and decide what users
+get, so `security`, `secrets`, `errors`, `build-ci` and `release-ops` scan them in full.
+
 ### Triage before you read
 
 1. **Size the result first** with `-c` (count) or `| wc -l` before dumping matches. If a

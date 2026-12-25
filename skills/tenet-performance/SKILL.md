@@ -13,7 +13,7 @@ allowed-tools: Bash Read Grep Glob Write
 
 ## Purpose
 
-This skill identifies performance anti-patterns that are detectable without runtime profiling. It scans for N+1 query patterns (loop + await query), synchronous I/O in hot paths, missing database indexes, unbounded queries, memory leaks, bundle size issues in frontend projects, and React re-render hazards. Findings are grounded in specific code locations with actionable fix_prompts.
+This skill identifies performance anti-patterns that are detectable without runtime profiling, and measures the size of frontend builds that already exist. It scans for N+1 query patterns (loop + await query), synchronous I/O in hot paths, missing database indexes, unbounded queries, memory leaks, bundle size issues in frontend projects, and React re-render hazards. Findings are grounded in specific code locations with actionable fix_prompts.
 
 ## Calibration — read first
 
@@ -44,16 +44,14 @@ support:
 
 ## Toolchain Inputs
 
-This skill does **not** consume `.healthcheck/toolchain/` outputs directly. It performs its own heuristic grep-based analysis on source files.
-
-It **does** read:
+This skill searches the source files itself. The only toolchain output it reads is:
 - `.healthcheck/toolchain/language-census.json` — to determine which languages are present, which files to scan, and whether frontend-specific checks (bundle size, React) apply.
 
 ## Procedure
 
 ### Step 0: Read Language Census
 
-Read `.healthcheck/toolchain/language-census.json`. Determine:
+Read `.healthcheck/toolchain/language-census.json`. If it is missing, work the same facts out from `git ls-files` and the manifests. Determine:
 - Which languages are present and at what support tier
 - Whether a frontend framework is in use (check manifests for `react`, `vue`, `svelte`, `next`, `nuxt`, `gatsby` in `package.json` dependencies)
 - Whether an ORM or database library is present (check for `drizzle-orm`, `@neondatabase/serverless`, a D1 binding, `prisma`, `sequelize`, `typeorm`, `knex`, `mongoose`, `sqlalchemy`, `django`, `gorm`, `activerecord` in manifests)
@@ -79,6 +77,10 @@ Look for these DB call signatures inside loops:
 - `await.*prisma\.` / `await.*knex(` / `await.*sequelize\.`
 - `await.*\.save(` / `.create(` / `.update(` / `.delete(`
 
+The query is often on the line after the `await` (`await db` and then `.select(`), or in a helper. When the
+loop awaits a function of the project, open that function and the ones it awaits, and look for the query
+there. Report it at the loop.
+
 Also check for `Promise.all(arr.map(async` wrapping individual DB calls — this parallelizes but still produces N queries.
 
 **Python:**
@@ -101,12 +103,21 @@ git grep -nP "for .* in " -- '*.py'
 ### Step 1b: Sequential Independent Awaits
 
 Two awaits in a row where the second does not use the result of the first cost two round trips where
-one would do: `const user = await getUser(id); const plans = await getPlans();`. List awaits that sit
-within two lines of each other:
+one would do: `const user = await getUser(id); const plans = await getPlans();`. List awaited assignments
+in the same block with at most one statement between them. A statement can span several lines:
 
 ```bash
-git grep -nP "=\s*await\b" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' ':!*.test.*' ':!*.spec.*' \
-  | awk -F: '$1 == f && $2 - l <= 2 { print p; print $0 } { f = $1; l = $2; p = $0 }' | uniq
+git grep -nP "\S" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' ':!*.test.*' ':!*.spec.*' \
+  | awk -F: '
+    $1 != f { f = $1; carry = ""; split("", last); split("", gap) }
+    { code = $0; sub(/^[^:]*:[0-9]+:/, "", code); match(code, /^[ \t]*/); at = RLENGTH; code = substr(code, at + 1) }
+    code ~ /^(\/\/|\*|\/\*)/ { next }
+    { for (i in last) if (i + 0 > at) delete last[i] }
+    code ~ /^[])}.?:]/ { next }
+    code ~ /^try[ \t]*[{]/ { carry = (at in last) ? last[at] : ""; next }
+    carry != "" { if (!(at in last)) { last[at] = carry; gap[at] = 0 } carry = "" }
+    code ~ /=[ \t]*await[ \t(]/ { if (at in last) { print last[at]; print $0 } last[at] = $0; gap[at] = 0; next }
+    (at in last) && ++gap[at] > 1 { delete last[at] }' | uniq
 ```
 
 Read each pair. Report it when both calls do I/O, the second needs nothing from the first, and the
@@ -160,7 +171,7 @@ git grep -nP "\.objects\.all\(\)(?!\s*\[)" -- '*.py'
 
 Also flag:
 - `.find({})` or `.find()` without `.limit()` in Mongoose/MongoDB calls
-- `findMany()` or `db.select().from(table)` with no limit and no filter that bounds the rows. A small fixed table (plans, countries) is not a finding
+- `findMany()` or `db.select().from(table)` with no limit and no filter that bounds the rows. A small fixed table (plans, countries) is not a finding. A filter on a parent ID bounds the rows only when one parent has few of them: the lines of an order, yes; the comments or events of a busy record, no
 - `SELECT *` in raw queries (should specify columns)
 - Missing pagination in list endpoints (check route handlers returning array results without `skip`/`take`/`limit`/`offset` parameters)
 
@@ -178,15 +189,21 @@ If schema/migration files are present, check for likely missing indexes.
 # Django: models.py
 # Drizzle: files with pgTable( / sqliteTable( / mysqlTable(
 
-# Foreign keys and indexes, to compare
-git grep -nP "\.references\(|\b(index|uniqueIndex)\(|@relation\(|@@index|\bREFERENCES\b|\bCREATE\s+(UNIQUE\s+)?INDEX\b" -- '*.ts' '*.js' '*.mjs' '*.prisma' '*.sql'
+# Foreign keys, and everything that creates an index, to compare
+git grep -nP "\.references\(|\b(index|uniqueIndex|unique|primaryKey)\(|@relation\(|@@(index|unique|id)\b|@(unique|id)\b|(?i:\b(references|unique|primary\s+key)\b)|(?i:\bcreate\s+index\b)" -- '*.ts' '*.js' '*.mjs' '*.prisma' '*.sql'
 ```
 
 Check for:
 - Foreign key columns without `@@index` (Prisma), `index()` (Drizzle) or `INDEX` (SQL). Postgres and SQLite do not index a foreign key on their own, and `.references()` in Drizzle does not either
 - Columns used in `WHERE`, `JOIN` or `ORDER BY` (cross-reference query patterns from Step 3) without indexes
 
-A unique constraint and a primary key already create an index. Report a missing index only when you can
+```bash
+# Deletes. Each one on a parent table scans every child table whose foreign key has no index
+git grep -nP "\b(db|tx|trx)\.delete\(|^\s*\.delete\(\s*\w+\s*\)|\.(deleteMany|destroy)\(|(?i:\bdelete\s+from\b)" -- '*.ts' '*.js' '*.mjs' '*.py' '*.rb' '*.go' '*.java' '*.sql'
+```
+
+A unique constraint and a primary key already create an index. One that covers several columns serves a
+query only when the query filters on the first of them. Report a missing index only when you can
 name the query that needs it, or a delete on the parent table that has to scan the child table.
 
 **Severity:** `major` if a query on a request path filters, joins or sorts on the column. `minor` for a delete on the parent table or a query outside request paths.
@@ -207,7 +224,7 @@ git grep -nP "setInterval" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '
 # Check if the returned ID is stored and cleared
 
 # Unbounded caches / Maps that grow without eviction
-git grep -nP "new Map\(\)|new Set\(\)|const cache|let cache|var cache" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
+git grep -nP "\bnew (Map|Set)\b|\b(const|let|var) \w*[cC]ache\b" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
 # Flag if module-level (not inside a function) and no .delete() or .clear() in the same file
 
 # Global/module-level array push without cleanup
@@ -232,23 +249,22 @@ Read the effect body (within ~15 lines of the call) and flag if `addEventListene
 git grep -nP "open\(" -- '*.py' | grep -v "with open"
 ```
 
-**Severity:** `major` for addEventListener without cleanup in components, setInterval without clear in long-lived modules. `minor` for module-level caches without eviction (may be intentional).
+**Severity:** `major` for addEventListener without cleanup in components, setInterval without clear in components or long-lived modules. `minor` for module-level caches without eviction (may be intentional).
 
 ### Step 6: Bundle Size Issues (Frontend Projects Only)
 
 Skip this step if no frontend framework detected in Step 0.
 
 ```bash
-# Check for large dependencies in package.json
-# Flag: moment (use date-fns or dayjs), lodash (use lodash-es or individual imports),
-#        aws-sdk (use @aws-sdk/client-*), @faker-js/faker imported by shipped code
+# Large dependencies, in the manifest and where they are imported
+git grep -nP "[\"'](moment(-timezone)?|lodash|aws-sdk|chart\.js|@faker-js/faker|@fortawesome/fontawesome-free)[\"'/]" -- '*package.json' '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
 ```
 
 **Curated list of heavy/replaceable dependencies:**
 | Package | Issue | Alternative |
 |---|---|---|
-| `moment` | 329kB, mutable | `date-fns`, `dayjs` |
-| `lodash` | 72kB full bundle | `lodash-es` + tree-shaking, or built-in methods (`?.` replaces `_.get`) |
+| `moment` | 64 kB minified (21 kB gzip); 384 kB (83 kB gzip) when the bundler adds every locale, as webpack does by default. No longer developed | `date-fns`, `dayjs` |
+| `lodash` | 74 kB minified (27 kB gzip) when imported whole; `lodash/debounce` imports only that function | `lodash-es` + tree-shaking, or built-in methods (`?.` replaces `_.get`) |
 | `aws-sdk` | 3MB+ | `@aws-sdk/client-*` (v3, tree-shakeable) |
 | `chart.js` + all plugins | 200kB+ | Load plugins selectively |
 | `@faker-js/faker` imported by shipped code | Test data in the production bundle | Import it from tests and seeds only |
@@ -268,7 +284,61 @@ Flag if:
 - No code splitting found in a client-rendered project with >20 route/page components. Skip this check for Next.js, SvelteKit and React Router framework mode, which split by route on their own
 - Large dependencies are in `dependencies` (not `devDependencies`) without tree-shaking evidence
 
-**Severity:** `major` for heavy dependencies with lighter alternatives. `minor` for missing code splitting config.
+**Severity:** `major` for `moment`, full `lodash` and `aws-sdk` v2. `minor` for the other packages in the table and for missing code splitting.
+
+### Step 6b: Measured Bundle Size (Frontend Projects Only)
+
+Skip this step if Step 6 was skipped. `bundle-size.mjs`, in the same directory as this file, measures the
+production builds that are already on disk. `$PLUGIN_ROOT` is the directory that holds `skills/` and
+`shared/`. Run it from the project root, before Step 10 overwrites the last report, since it reads the
+last measurement from there. Never build the project to get a number.
+
+```bash
+node "$PLUGIN_ROOT/skills/tenet-performance/bundle-size.mjs"
+```
+
+It looks in the usual output directories. If a bundler config sets another one (`outDir`, `distDir`,
+`output.path`), add that path as an argument. It prints one entry per app:
+
+- `initial_js_kb`: the JavaScript (gzip) a browser loads before the first page can run. With
+  `method: "shared by every page"` each page adds its own files to it. Route chunks loaded on demand are
+  only in `total_js_kb`.
+- `external_scripts`: scripts loaded from other sites, which are not in the numbers.
+- `commits_since_build`: commits to that app after the build. Above 0, the number describes older code.
+- `previous`: the sizes at the last audit that measured a different build, or `null`.
+
+Copy the array to `metrics.bundles` unchanged and add one check per app:
+`{"name": "Bundle size: apps/web", "status": "info", "tool": "bundle-size", "description": "157 kB of
+JavaScript (gzip) before the first page runs, 168 kB in total. Built 2026-01-15, 6 commits ago. Up 12 kB
+since the build of 2026-01-02."}`. Leave out the last sentence when `previous` is `null`, and the commit
+count when it is 0.
+
+A size is never a finding and never changes the score: what is acceptable depends on the app and its
+users. If it printed `[]`, set `metrics.bundles` to `[]` and add one check, `Bundle size`, with status
+`skipped` and the description "No production build on disk to measure".
+
+### Step 6c: Measured Speed
+
+`tenet-profile` runs an app with generated data and saves the times under `.perf/results/`. This audit
+never runs it. If the project has a result, read it:
+
+```bash
+node "$PLUGIN_ROOT/skills/tenet-profile/profile.mjs" --report
+```
+
+If it printed `null`, set `metrics.profile` to `null` and add no check. Otherwise copy the object to
+`metrics.profile` unchanged and add one check per part that is not `null`:
+
+- `{"name": "Speed test: API", "status": "info", "tool": "tenet-profile", "description": "37 routes on
+  2026-01-15, 12 commits ago. Slowest with ten times the data: Orders, 382 ms (10 ms with little data).
+  2 routes slow down or read far more than they use, 1 route failed."}`
+- `{"name": "Speed test: pages", "status": "info", "tool": "tenet-profile", "description": "5 pages on
+  2026-01-15, 12 commits ago. Lowest Lighthouse score 90 (Dashboard, main content after 3.6 s)."}`
+
+`ms` and `queries` hold two values, for the small and the large data. The numbers never change the score.
+Do use `api.problems` and `api.failed` as places to look: read the code of each route named there. Report
+what you find only if it meets the rules of this skill, and quote the measurement in the description. A
+result that is many commits old may describe code that has changed.
 
 ### Step 7: React Re-render Hazards (React Projects Only)
 
@@ -290,14 +360,17 @@ a finding. Start from the memoized components:
 # Memoized components. Read their JSX call sites for inline {...}, [...] and arrow props
 git grep -nP "\bmemo\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' ':!*.test.*'
 
-# Chains that recompute in the component body
-git grep -nP "\.(filter|sort|toSorted|reduce|flatMap)\(" -- '*.tsx' '*.jsx' ':!*.test.*'
+# Chains that recompute in the body of a component or a custom hook
+git grep -nP "\.(filter|sort|toSorted|reduce|flatMap)\(" -- '*.tsx' '*.jsx' '*/use[A-Z]*.ts' '*/use[A-Z]*.js' ':!*.test.*'
+
+# Dependency arrays. Look up where each name in one is created
+git grep -nP "^\s*\},?\s*\[[^\]]+\]\s*,?\s*\)|\buse(Layout)?Effect\(.*\[[^\]]+\]\s*\)" -- '*.tsx' '*.jsx' '*.ts' '*.js' ':!*.test.*'
 ```
 
 Report only these:
 
 - An inline object, array or function passed to a `memo` component, so its memoization never hits.
-- A value created in the component body and listed in a `useEffect` dependency array, so the effect runs after every render.
+- An object, array or function created in the body of a component or custom hook and listed in a `useEffect` dependency array, so the effect runs after every render.
 - A sort, filter or grouping in the component body, without `useMemo`, over a collection that grows with use, in a component that re-renders for unrelated reasons (typing in an input, a timer, a parent's state).
 
 **Severity:** `minor`.
@@ -401,7 +474,8 @@ subprocess); `minor` for a bounded local read.
 
 ### Step 8: Compile Findings
 
-For each detected issue, create a finding object. `rule_id` and `severity` come from `rubric.md`:
+For each detected issue, create a finding object. `rule_id`, `severity` and `confidence` come from
+`rubric.md`. For a call inside a loop, `line` is the call, not the loop:
 
 ```json
 {
@@ -409,7 +483,7 @@ For each detected issue, create a finding object. `rule_id` and `severity` come 
   "rule_id": "PERF-001",
   "severity": "major",
   "title": "N+1 query: User.findOne called inside forEach loop",
-  "description": "Each iteration of the forEach loop on line 34 executes a separate database query to fetch a User record. With 100 items, this produces 101 queries (1 for the list + 100 for each user). Batch the query using a single findMany with an IN clause.",
+  "description": "Each iteration of the forEach loop on line 35 executes a separate database query to fetch a User record. With 100 items, this produces 101 queries (1 for the list + 100 for each user). Batch the query using a single findMany with an IN clause.",
   "file": "src/services/orderService.ts",
   "line": 36,
   "snippet": "orders.forEach(async (order) => {\n  const user = await prisma.user.findUnique({ where: { id: order.userId } });\n  ...\n})",
@@ -429,14 +503,14 @@ Apply the standard scoring formula:
 
 ### Step 10: Write Report
 
-Write `.healthcheck/reports/performance.json`:
+Write `.healthcheck/reports/performance.json`. Copy `skill_version` as it is here:
 
 ```json
 {
   "key": "performance",
   "score": 81,
   "weight": 1.0,
-  "skill_version": "1.2.0",
+  "skill_version": "1.3.0",
   "notes": "Scanned 47 TypeScript files and 12 Python files. 9 major and 3 minor findings: 3 N+1 query patterns, 2 unbounded queries, 2 pairs of sequential awaits, 4 memory leaks, and 1 bundle size issue. React Compiler is enabled, so re-render checks were skipped. Primary concern: N+1 queries in orderService.ts and userController.ts causing O(n) database round-trips per request.",
   "applicable": true,
   "metrics": {
@@ -449,16 +523,23 @@ Write `.healthcheck/reports/performance.json`:
     "memory_leak_count": 4,
     "bundle_size_issues": 1,
     "react_rerender_issues": 0,
+    "bundles": [
+      { "app": "apps/web", "output": "apps/web/dist", "built_at": "2026-01-15T09:30:00Z", "commits_since_build": 6, "method": "index.html", "initial_js_kb": 157.4, "total_js_kb": 168, "external_scripts": 0, "largest": [{ "file": "assets/index-CdulyvE-.js", "kb": 157.4 }], "previous": { "built_at": "2026-01-02T18:00:00Z", "initial_js_kb": 145.1, "total_js_kb": 155.6 } }
+    ],
+    "profile": null,
     "suppressed_count": 0,
     "languages_analyzed": ["typescript", "python"]
   },
   "checks": [
     { "name": "N+1 queries", "status": "failed", "count": 3, "description": "Read 41 loops and async callbacks" },
     { "name": "Sequential awaits", "status": "failed", "count": 2 },
+    { "name": "Synchronous I/O on request paths", "status": "passed" },
     { "name": "Unbounded queries", "status": "failed", "count": 2 },
     { "name": "Missing indexes", "status": "passed" },
     { "name": "Listener and timer cleanup", "status": "failed", "count": 4 },
-    { "name": "Bundle size", "status": "failed", "count": 1 },
+    { "name": "Caches without a limit", "status": "passed" },
+    { "name": "Heavy dependencies and code splitting", "status": "failed", "count": 1 },
+    { "name": "Bundle size: apps/web", "status": "info", "tool": "bundle-size", "description": "157 kB of JavaScript (gzip) before the first page runs, 168 kB in total. Built 2026-01-15, 6 commits ago. Up 12 kB since the build of 2026-01-02." },
     { "name": "React re-renders", "status": "skipped", "description": "React Compiler is enabled" }
   ],
   "findings": [
@@ -473,8 +554,8 @@ Write `.healthcheck/reports/performance.json`:
 
 ## Constraints
 
-- **No runtime profiling.** This skill performs static analysis only. Do not execute application code, start servers, or run benchmarks.
-- **Respect .gitignore.** Use `git ls-files` as the file list source. Never scan `node_modules/`, `dist/`, `build/`, `.next/`, `__pycache__/`, `venv/`, `.venv/`.
+- **No runtime profiling.** This skill performs static analysis only. Do not execute application code, start servers, or run benchmarks. Step 6c only reads the result of an earlier `tenet-profile` run.
+- **Respect .gitignore.** Use `git ls-files` as the file list source. Never scan `node_modules/`, `dist/`, `build/`, `.next/`, `__pycache__/`, `venv/`, `.venv/`. Step 6b measures the files in a build output; do not read or report on their contents.
 - **Confidence tagging.** All heuristic findings MUST include `"confidence": "heuristic"`. Native findings use `"confidence": "native"`.
 - **Confirm before reporting.** A performance finding needs a stated mechanism from this code: which loop issues N queries, which handler blocks on sync I/O, which cache has no eviction and grows with real traffic. If you cannot state it from the code (for example, a Map that could grow unbounded but whose key space is a fixed enum), it is not a finding. Drop it; do not emit it as `minor` with a disclaimer.
 - **Exclude test files from most checks.** Test files (`*.test.*`, `*.spec.*`, `__tests__/`, `test/`, `tests/`) are excluded from N+1, sync I/O, and bundle checks. Memory leak checks still apply to test setup/teardown files.
