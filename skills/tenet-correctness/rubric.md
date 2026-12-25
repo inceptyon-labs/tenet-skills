@@ -28,14 +28,14 @@ reachable edge case = minor. Unverified candidates are not reported at any sever
 
 ### CORR-BOUND-001: Off-by-One / Boundary Error
 
-- **Severity:** major / minor
+- **Severity:** critical (wrong money, quantity or auth result on a critical path) / major / minor
 - **Description:** `<=` vs `<`, `length` vs `length - 1`, inclusive/exclusive range mismatch,
   slice/substring/pagination bounds, empty/single/last-element mishandling.
 - **Detection:** Trace empty, single-element, and last-index inputs.
 
 ### CORR-DEAD-001: Guard That Never Fires / Always-True / Always-False Logic
 
-- **Severity:** major / minor
+- **Severity:** critical (wrong money, quantity or auth result on a critical path) / major / minor
 - **Description:** A condition that is always true or always false **so that an intended check
   never runs on real input** (a validation that can't fail, an early return that skips work the
   caller relies on, an accidental `switch` fallthrough). The finding is the missing behavior, not
@@ -56,22 +56,34 @@ reachable edge case = minor. Unverified candidates are not reported at any sever
 
 ### CORR-NULL-001: Unguarded Null / Undefined / Optional Path
 
-- **Severity:** major / minor
+- **Severity:** critical (an undefined filter on an update or delete) / major / minor
 - **Description:** A value that can be null/undefined/absent is used without a guard, or optional
-  chaining short-circuits to `undefined` that then flows into math or a required argument.
+  chaining short-circuits to `undefined` that then flows into math or a required argument. Includes
+  an `undefined` ORM filter, which Drizzle and Prisma drop, so the query touches every row.
 - **Detection:** Trace the nullable source to the use site.
 
 ### CORR-TYPE-001: Type Coercion / Comparison Error
 
-- **Severity:** major / minor
+- **Severity:** critical (wrong money, quantity or auth result on a critical path) / major / minor
 - **Description:** JS `==` surprises, `NaN` comparison, falsy-collision (`0`/`""`/`false`) in a
   truthiness check that needed `=== undefined`, Python `is` vs `==`, integer-division truncation,
   floating-point money math.
 - **Detection:** Read comparisons and arithmetic on user/domain values.
 
+### CORR-ERR-001: Failure Treated as a Valid Result
+
+- **Severity:** critical (data loss, or a wrong money, quantity or auth result on a critical path) /
+  major / minor
+- **Description:** A failed read, request or decode becomes a default (`0`, `[]`, `null`) or a
+  cached error response, and the program computes with it, shows it or saves it over good data. Also
+  a write that matched no row and is reported as done. If the only defect is that the error is
+  hidden, `tenet-errors` reports it.
+- **Detection:** For each `catch`, `try?` and fallback value, follow the default to its use. Check that
+  "not there yet" and "could not be read" take different paths.
+
 ### CORR-CONTRACT-001: Caller/Callee Contract Mismatch
 
-- **Severity:** major / minor
+- **Severity:** critical (a wrong unit or amount is charged or stored) / major / minor
 - **Description:** A caller assumes a return shape the function does not guarantee (sorted vs
   unsorted, empty array vs null, throws vs returns error), or passes a value in the wrong unit
   (cents vs dollars, seconds vs milliseconds, 0-based vs 1-based), producing wrong downstream
@@ -89,15 +101,18 @@ reachable edge case = minor. Unverified candidates are not reported at any sever
 - **Description:** A missing `await` uses/returns/tests a Promise instead of its value; work runs
   after the response is sent; `forEach` with an async callback fires-and-forgets; ordering assumed
   that isn't guaranteed.
-- **Detection:** Trace async calls; eslint `require-await`/`no-floating-promises` if present.
+- **Detection:** Trace async calls; eslint `no-floating-promises` if present.
 
 ### CORR-RACE-001: Race Condition / TOCTOU
 
 - **Severity:** critical / major
 - **Description:** Check-then-act on shared or persistent state without a transaction/lock/atomic
   op (check balance→charge, check exists→create), so concurrent calls double-spend or double-write.
-  Non-atomic read-modify-write on a counter.
-- **Detection:** Find guard-then-side-effect sequences on shared state; confirm no atomicity.
+  Non-atomic read-modify-write on a counter. Request state in a module-level variable that a
+  concurrent request overwrites. An older response that arrives last and replaces a newer one.
+- **Detection:** Find guard-then-side-effect sequences on shared state; confirm no atomicity. For
+  module-level `let`, check whether a request writes it. For a fetch keyed by a changing input, look
+  for an abort or ignore flag.
 
 ### CORR-ATOMIC-001: Partial Failure Between Writes
 
@@ -105,6 +120,7 @@ reachable edge case = minor. Unverified candidates are not reported at any sever
 - **Description:** Two or more writes that must succeed or fail together run without a
   transaction or compensation. When a later one fails, the earlier one stays, leaving state that
   no code path repairs (charge captured but order not marked paid, row deleted but file kept).
+  Includes a transaction call the driver does not support.
 - **Detection:** For each multi-write sequence, fail the second write and read what is left.
 
 ### CORR-IDEMP-001: Repeated Execution Duplicates a Side Effect
@@ -122,7 +138,7 @@ reachable edge case = minor. Unverified candidates are not reported at any sever
 
 ### CORR-INVARIANT-001: Cross-Function Invariant Violation
 
-- **Severity:** critical (money/entitlement/auth state) / major
+- **Severity:** critical (money, quantity, entitlement or auth state) / major
 - **Description:** A rule a value must always obey (a refund never exceeds the captured amount,
   stock never goes negative, status only moves forward, an order is fulfilled at most once) is
   broken by one of its write sites, even though each function reads correctly in isolation.
@@ -135,17 +151,20 @@ reachable edge case = minor. Unverified candidates are not reported at any sever
 
 ### CORR-STATE-001: State / Mutation Bug
 
-- **Severity:** major / minor
+- **Severity:** critical (wrong money, quantity or auth result on a critical path) / major / minor
 - **Description:** Mutating a shared default argument, mutating a collection while iterating it, a
-  cache never invalidated, a memo key missing an input, a stale closure capturing an old value.
-- **Detection:** Read for in-place mutation of shared/captured state.
+  cache never invalidated, a memo key missing an input, a stale closure capturing an old value,
+  changing a copy of a value type and never storing it back, state not reloaded after it changes.
+- **Detection:** Read for in-place mutation of shared/captured state, and check that every change
+  reaches the value the rest of the program reads.
 
-### CORR-TIME-001: Date / Timezone / Locale / Money Error
+### CORR-TIME-001: Date / Timezone / Locale Error
 
-- **Severity:** major / minor
-- **Description:** Naive date math across DST, mixing local and UTC, floating money instead of
-  integer cents/decimal, off-by-one in date ranges, locale-dependent parsing.
-- **Detection:** Read date/time and currency arithmetic.
+- **Severity:** critical (wrong money, quantity or auth result on a critical path) / major / minor
+- **Description:** Naive date math across DST, mixing local and UTC, off-by-one in date ranges,
+  locale-dependent parsing. Money arithmetic is CORR-TYPE-001, and seconds read as milliseconds is
+  CORR-CONTRACT-001.
+- **Detection:** Read date and time arithmetic.
 
 ---
 
@@ -153,7 +172,7 @@ reachable edge case = minor. Unverified candidates are not reported at any sever
 
 | Artifact | Validation |
 |---|---|
-| `.healthcheck/reports/correctness.json` | Valid JSON, matches schema, every finding has `fix_prompt` |
+| `.healthcheck/reports/correctness.json` | Valid JSON, matches `shared/dimension_schema.json`, every finding has `rule_id` and `fix_prompt` |
 | Each finding | Has a concrete failing-input scenario in the description, `snippet`, `confidence` |
 | `notes` | States which paths/files were reviewed AND which were not |
 | `.healthcheck/state/correctness-coverage.json` | Valid JSON; lists only files read in full this run or carried from earlier runs |

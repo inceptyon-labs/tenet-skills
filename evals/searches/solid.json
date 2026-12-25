@@ -1,0 +1,39 @@
+[
+  {
+    "id": "solid-layers",
+    "file": "skills/tenet-solid/SKILL.md",
+    "contains": "usecases|business",
+    "files": {
+      "Services/Sync.swift": "x",
+      "packages/api/src/repositories/order.ts": "x",
+      "docs/notes.md": "x",
+      "lib/predomain/a.ts": "x"
+    },
+    "expect": ["Services/", "packages/api/src/repositories/"],
+    "reject": ["docs/", "predomain"]
+  },
+  {
+    "id": "solid-switch",
+    "file": "skills/tenet-solid/SKILL.md",
+    "contains": "\\bswitch\\s*\\(",
+    "files": {
+      "web/ship.ts": ["switch (order.shippingMethod) {", "const switchTheme = () => {}"],
+      "App/Row.swift": ["switch item.kind {", "let switchOn = true"],
+      "droid/Row.kt": ["when (state) {"],
+      "jobs/run.py": ["    match event.kind:", "m = re.match(pattern, text)"]
+    },
+    "expect": ["web/ship.ts:1", "App/Row.swift:1", "droid/Row.kt:1", "jobs/run.py:1"],
+    "reject": ["web/ship.ts:2", "App/Row.swift:2", "jobs/run.py:2"]
+  },
+  {
+    "id": "solid-type-checks",
+    "file": "skills/tenet-solid/SKILL.md",
+    "contains": "\\binstanceof\\b",
+    "files": {
+      "web/draw.tsx": ["if (shape instanceof Circle) {", "if (shape.kind === 'square') {", "if (typeof value === 'string') {", "const type = shape.type"],
+      "jobs/run.py": ["if isinstance(x, Card):"]
+    },
+    "expect": ["web/draw.tsx:1", "web/draw.tsx:2", "web/draw.tsx:3", "jobs/run.py:1"],
+    "reject": ["web/draw.tsx:4"]
+  }
+]

@@ -27,8 +27,10 @@ High complexity correlates with bugs, difficulty onboarding new developers, and 
 
 Follow `shared/scan-discipline.md` (complete every step, enumerate rather than sample, and §2a:
 report only issues that actually exist), `shared/verification.md` (every finding is confirmed
-against the code before it ships; unconfirmed candidates are dropped, not demoted), and
-`shared/severity.md` (severity is confirmed impact, never a hedge for doubt).
+against the code before it ships; unconfirmed candidates are dropped, not demoted),
+`shared/severity.md` (severity is confirmed impact, never a hedge for doubt),
+`shared/suppressions.md` (honor both mechanisms; set `suppressed` and `suppressed_reason`), and
+`shared/ownership.md` (leave out what another dimension reports).
 
 A finding must exist in this codebase on a path that can run. Do not report hypotheticals, dead
 code, style preferences, or anything an upstream check already prevents. Zero findings for a step
@@ -40,13 +42,11 @@ read the code and its context, decide, move on.
 ```yaml
 support:
   native: [typescript, javascript, python]
-  tree_sitter: [go, rust, java, kotlin, swift, c, cpp]
-  heuristic: [ruby, php, shell, lua, elixir, scala, dart, all others]
+  heuristic: [go, rust, java, kotlin, swift, dart, c, cpp, ruby, php, shell, all others]
   note: >
-    Native support uses toolchain output (eslint, radon, gocyclo) for
-    deterministic metrics. Tree-sitter support parses AST for accurate
-    function boundary detection. Heuristic support counts branching
-    keywords and uses indentation to estimate nesting depth.
+    Results from eslint, radon, gocyclo and lizard (Swift) are deterministic. Where a file has
+    none, native means the function was read and its branches counted;
+    heuristic means branch keywords and indentation were counted.
 ```
 
 ## Toolchain Inputs
@@ -55,60 +55,18 @@ This skill consumes pre-computed output from the deterministic toolchain layer:
 
 | File | When Available | What It Provides |
 |---|---|---|
-| `.healthcheck/toolchain/eslint.json` | JS/TS projects with eslint configured | Per-function cyclomatic complexity via `complexity` rule |
-| `.healthcheck/toolchain/radon.json` | Python projects with radon installed | Per-function cyclomatic complexity grades (A-F) and raw scores |
-| `.healthcheck/toolchain/gocyclo.json` | Go projects with gocyclo installed | Per-function cyclomatic complexity scores |
+| `.healthcheck/toolchain/eslint.json` | JS/TS projects with eslint configured | Cyclomatic complexity per function: `extra.function`, `extra.complexity` |
+| `.healthcheck/toolchain/radon.json` | Python projects with radon installed | Same fields |
+| `.healthcheck/toolchain/gocyclo.json` | Go projects with gocyclo installed | Same fields |
+| `.healthcheck/toolchain/lizard.json` | Swift projects with lizard installed | Same fields, plus the function's length: `extra.length` |
 | `.healthcheck/toolchain/language-census.json` | Always | Language breakdown for routing analysis strategy |
 
-If a toolchain file is missing for a given language, the skill falls back to heuristic analysis for that language.
+Coverage is decided per file. A file with no `complexity` result goes through Step 3, whether the tool did not run, ignored the file or could not parse it.
 
 ## Rubric
 
-### Cyclomatic Complexity per Function
-
-| Threshold | Severity | Rationale |
-|---|---|---|
-| 10-14 | minor | Approaching the maintainability limit; consider refactoring when touching this function |
-| 15-19 | major | Difficult to test exhaustively; should be decomposed this sprint |
-| >= 20 | critical | Untestable; high defect probability; refactor immediately |
-
-### Cognitive Complexity per Function
-
-| Threshold | Severity | Rationale |
-|---|---|---|
-| 15-24 | minor | Harder than necessary to reason about |
-| 25-39 | major | Significant mental overhead; decompose into named helpers |
-| >= 40 | critical | Nearly impossible to hold in working memory |
-
-### Max Nesting Depth per Function
-
-| Threshold | Severity | Rationale |
-|---|---|---|
-| 4 | minor | Consider early returns or guard clauses |
-| 5 | major | Refactor: extract nested logic into helper functions |
-| >= 6 | critical | Deeply nested code is a reliability risk; flatten immediately |
-
-### File Length
-
-| Threshold | Severity | Rationale |
-|---|---|---|
-| 500-999 lines | minor | File is growing large; consider splitting by responsibility |
-| >= 1000 lines | major | File is a maintenance burden; split into focused modules |
-
-### Function Length
-
-| Threshold | Severity | Rationale |
-|---|---|---|
-| 50-99 lines | minor | Function is doing too much; extract sub-steps |
-| >= 100 lines | major | Function is a mini-program; decompose into composable units |
-
-### Info-Level Observations
-
-The following do NOT affect the score but are reported as `info`:
-- Functions with complexity 8-9 (approaching threshold)
-- Files with 400-499 lines (approaching threshold)
-- Functions with 40-49 lines (approaching threshold)
-- Opportunities to replace complex conditionals with lookup tables or polymorphism
+Thresholds, rule IDs and severities for the five metrics are in `rubric.md` in this directory. Read
+it before Step 5. No finding in this dimension is `critical`.
 
 ## Procedure
 
@@ -119,6 +77,7 @@ Read .healthcheck/toolchain/language-census.json
 Read .healthcheck/toolchain/eslint.json (if exists)
 Read .healthcheck/toolchain/radon.json (if exists)
 Read .healthcheck/toolchain/gocyclo.json (if exists)
+Read .healthcheck/toolchain/lizard.json (if exists)
 ```
 
 Determine which languages are present and which toolchain outputs are available.
@@ -127,24 +86,31 @@ Determine which languages are present and which toolchain outputs are available.
 
 For each available toolchain file, extract per-function complexity data:
 
-**eslint.json (JS/TS):**
-- Look for findings with rule `complexity` — the message contains the cyclomatic complexity value
-- Look for findings with rule `max-depth` — nesting depth violations
-- Look for findings with rule `max-lines-per-function` — function length violations
-- Confidence: `deterministic`
+Each finding with `category: "complexity"` carries `file`, `line`, `extra.function` and
+`extra.complexity` (an integer). Confidence: `deterministic`. ESLint reports functions above 1, so a
+function it leaves out of a file it measured has complexity 1.
 
-**radon.json (Python):**
-- Each entry contains `complexity` (integer), `name` (function/method), `lineno`, `col_offset`, `type` (function/method/class)
-- Map radon grades: A(1-5), B(6-10), C(11-15), D(16-20), E(21-25), F(26+)
-- Confidence: `deterministic`
+lizard measures Swift functions, initializers and computed properties, including a SwiftUI `body`. Use
+`extra.length` for `COMP-005`. Measure only nesting and cognitive complexity for these files by hand.
 
-**gocyclo.json (Go):**
-- Each entry contains `Complexity` (integer), `Function`, `File`, `Line`
-- Confidence: `deterministic`
+`eslint.json` also contains `max-depth` and `max-lines-per-function` results when the project enables
+those rules. Otherwise measure nesting and length in Step 3 for these files too.
+
+List the source files that have no result. These go through all of Step 3:
+
+```bash
+mkdir -p .healthcheck/tmp
+jq -r --arg root "$(pwd -P)/" '.findings[]? | select(.category == "complexity") | .file | ltrimstr($root) | ltrimstr("./")' \
+  .healthcheck/toolchain/eslint.json .healthcheck/toolchain/radon.json .healthcheck/toolchain/gocyclo.json .healthcheck/toolchain/lizard.json 2>/dev/null \
+  | LC_ALL=C sort -u > .healthcheck/tmp/complexity-measured.txt
+git -c core.quotepath=off ls-files -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.svelte' '*.vue' '*.py' '*.go' '*.rs' '*.java' '*.kt' '*.swift' '*.dart' '*.c' '*.cc' '*.cpp' '*.rb' '*.php' '*.sh' \
+  ':!*.min.js' ':!*.bundle.js' ':!*.d.ts' ':!*.generated.*' \
+  | LC_ALL=C sort | LC_ALL=C comm -23 - .healthcheck/tmp/complexity-measured.txt
+```
 
 ### Step 3: Heuristic Analysis (Fallback Path)
 
-For languages without toolchain output, perform heuristic complexity analysis:
+For every file listed at the end of Step 2:
 
 **3a. Identify functions and their boundaries:**
 
@@ -163,22 +129,26 @@ Track opening/closing braces (or indentation for Python/Ruby) to determine funct
 **3b. Count cyclomatic complexity by counting branching keywords:**
 
 ```
-Branching keywords per language:
+Count one for each:
 
-JS/TS/Java/Go/Rust/C/C++:
-  if, else if, else, case, for, while, do, catch, &&, ||, ?:, ??
+JS/TS/Java/Kotlin/Go/Rust/Swift/Dart/C/C++:
+  if, case, for, while, catch, &&, ||, ??, ?:
+  plus: guard (Swift), each `when` branch (Kotlin), each `match` arm (Rust)
 
 Python:
-  if, elif, else, for, while, except, and, or, assert, with
+  if, elif, for, while, except, and, or, assert, with, each comprehension
 
 Ruby:
-  if, elsif, else, unless, case, when, for, while, until, rescue, &&, ||
+  if, elsif, unless, when, for, while, until, rescue, &&, ||
 
 Shell:
-  if, elif, else, case, for, while, until, ||, &&
+  if, elif, each case pattern, for, while, until, ||, &&
 ```
 
 Formula: `cyclomatic = 1 + count(branching_keywords_within_function_body)`
+
+Do not count `else`, `default` or `finally`: they add no decision. `else if` counts once, for its `if`, and
+`do … while` counts once, for its `while`.
 
 Confidence: `heuristic`
 
@@ -188,7 +158,13 @@ Track indentation levels or brace depth within each function. Record the maximum
 
 **3d. Measure function and file length:**
 
-Count lines between function boundaries (excluding blank lines and comment-only lines for function length). Count total file lines for file length.
+Count lines between function boundaries (excluding blank lines and comment-only lines for function length). Count total file lines for file length:
+
+```bash
+git ls-files -z -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.svelte' '*.vue' '*.py' '*.go' '*.rs' '*.java' '*.kt' '*.swift' '*.dart' '*.c' '*.cc' '*.cpp' '*.rb' '*.php' \
+  ':!*.test.*' ':!*.spec.*' ':!*_test.*' ':(exclude,glob)**/test_*' ':!*Tests/*' ':!*.min.js' ':!*.bundle.js' ':!*.generated.*' \
+  | xargs -0 wc -l | awk '$1 >= 400 && $2 != "total"' | sort -rn
+```
 
 ### Step 4: Compute Cognitive Complexity
 
@@ -215,14 +191,18 @@ For each function and file, apply the rubric thresholds and emit findings.
 
 Each finding MUST include:
 - `dimension`: `"complexity"`
-- `severity`: per rubric above
+- `rule_id`: the metric's ID in `rubric.md`, e.g. `COMP-001`
+- `severity`: per `rubric.md`
 - `title`: e.g., "Cyclomatic complexity 23 in processOrder()"
 - `description`: 2-4 sentences explaining the risk
 - `file`: repo-relative path
 - `line`: line number of function definition
 - `snippet`: first 500 chars of the function (or the function signature + first few lines)
 - `fix_prompt`: self-contained prompt following the template in `shared/fix_prompt_template.md`
-- `confidence`: one of `deterministic`, `native`, `tree_sitter`, `heuristic`
+- `confidence`: one of `deterministic`, `native`, `heuristic`
+
+When one function exceeds both the cyclomatic and the cognitive threshold, emit one finding at the
+higher severity and give the other number in its description.
 
 ### Step 6: Compute Score
 
@@ -256,9 +236,11 @@ Collect aggregate metrics for the dimension summary:
   "files_over_1000_lines": 1,
   "functions_over_50_lines": 12,
   "functions_over_100_lines": 2,
+  "functions_measured_by_tool": 280,
+  "suppressed_count": 0,
   "confidence_breakdown": {
-    "deterministic": 280,
-    "heuristic": 62
+    "deterministic": 18,
+    "native": 16
   }
 }
 ```
@@ -270,13 +252,21 @@ Write the dimension report to `.healthcheck/reports/complexity.json`:
 ```json
 {
   "key": "complexity",
-  "score": 72,
+  "score": 70,
   "weight": 1.1,
-  "skill_version": "1.0.0",
+  "skill_version": "1.1.0",
   "applicable": true,
-  "notes": "Analyzed 342 functions across 47 files. 1 critical finding (processOrder has cyclomatic complexity 23), 5 major findings. Hotspot: src/orders/processor.ts.",
+  "notes": "Analyzed 342 functions across 47 files; 280 measured by eslint, 62 counted by hand. 9 major and 25 minor findings. Hotspot: src/orders/processor.ts (processOrder has cyclomatic complexity 23).",
   "metrics": { ... },
-  "findings": [ ... ]
+  "checks": [
+    { "name": "Cyclomatic complexity", "status": "failed", "count": 18, "tool": "eslint", "description": "342 functions against the threshold of 10" },
+    { "name": "Nesting depth", "status": "failed", "count": 1, "description": "Deepest nesting is 7 levels" },
+    { "name": "File length", "status": "failed", "count": 3 },
+    { "name": "Function length", "status": "failed", "count": 12 }
+  ],
+  "findings": [
+    { "rule_id": "COMP-001", "severity": "major", "title": "Cyclomatic complexity 23 in processOrder()", "file": "src/orders/processor.ts", "line": 45, "confidence": "deterministic", ... }
+  ]
 }
 ```
 
@@ -286,14 +276,14 @@ Write the dimension report to `.healthcheck/reports/complexity.json`:
 
 ## Constraints
 
-- **Toolchain-first:** ALWAYS prefer toolchain data over heuristic analysis. Only fall back to heuristics when no toolchain output exists for a language.
+- **Toolchain-first:** ALWAYS prefer toolchain data over heuristic analysis. Fall back to Step 3 for each file that has no `complexity` result.
 - **No double-counting:** If eslint reports cyclomatic complexity for a function AND the heuristic also finds it, use only the deterministic result.
 - **Confidence tagging:** Every finding MUST include a `confidence` field reflecting how it was detected.
 - **Scoring math is pure:** The score formula is arithmetic only — no LLM judgment in the number.
 - **Respect .gitignore:** Only analyze files tracked by git (`git ls-files`).
 - **Exclude generated code:** Skip files matching common generated patterns: `*.generated.*`, `*.min.js`, `*.bundle.js`, `dist/`, `build/`, `vendor/`, `node_modules/`, `__pycache__/`.
 - **Exclude test files from file-length checks:** Test files (`*.test.*`, `*.spec.*`, `*_test.*`, `test_*.*`) are still checked for function complexity but are exempt from file-length findings (test files are naturally longer).
-- **Max findings cap:** Emit at most 50 findings. If more exist, keep all critical, then major, then minor, then info, sorted by severity descending then complexity value descending. Add an info finding noting how many were omitted.
+- **Max findings cap:** Emit at most 50 findings. If more exist, keep all major, then minor, then info, sorted by severity descending then complexity value descending. Say in `notes` how many were omitted. The score uses the emitted findings.
 
 ## fix_prompt Examples
 
@@ -303,12 +293,12 @@ Write the dimension report to `.healthcheck/reports/complexity.json`:
 # Fix: Reduce cyclomatic complexity in processOrder()
 
 ## Context
-The function `processOrder` in `src/orders/processor.ts` has cyclomatic complexity 23 (critical threshold is 20). It contains deeply interleaved conditionals for order validation, payment processing, inventory checks, and notification dispatch.
+The function `processOrder` in `src/orders/processor.ts` has cyclomatic complexity 23 (the major threshold is 15). It contains deeply interleaved conditionals for order validation, payment processing, inventory checks, and notification dispatch.
 
 ## Location
 - File: src/orders/processor.ts
 - Line: 45
-- Dimension: complexity / critical
+- Dimension: complexity / major
 
 ## Current behavior
 ```typescript
@@ -351,7 +341,7 @@ async function processOrder(order: Order): Promise<Result> {
 
 ## Verification
 - Run: `npx eslint --rule '{"complexity": ["error", 10]}' src/orders/processor.ts`
-- Run: `npm test -- --testPathPattern=orders`
+- Run the project's test command for `src/orders/__tests__/processor.test.ts`
 - Confirm no function exceeds cyclomatic complexity 10
 ```
 
@@ -366,7 +356,7 @@ The function `parseConfig` in `src/config/parser.py` has a maximum nesting depth
 ## Location
 - File: src/config/parser.py
 - Line: 23
-- Dimension: complexity / critical
+- Dimension: complexity / major
 
 ## Current behavior
 ```python
@@ -450,16 +440,15 @@ The file exports 43 functions spanning five unrelated domains:
 - Run: `npx tsc --noEmit` to confirm no type errors
 - Run: `npm test` to confirm all tests pass
 - Run: `wc -l src/shared/*.ts` and confirm no file exceeds 500 lines
-- Run: `grep -r "from.*shared/utils" src/` to confirm existing imports still resolve
+- Run: `git grep -n "from.*shared/utils"` to confirm existing imports still resolve
 ```
 
 ## Confidence Tiers
 
 | Tier | Source | When Used |
 |---|---|---|
-| `deterministic` | eslint, radon, gocyclo toolchain output | Toolchain ran successfully and produced findings for the file |
-| `native` | Skill's own AST parsing for JS/TS/Python | Toolchain unavailable but language has first-class parsing support |
-| `tree_sitter` | Tree-sitter grammar parsing | Go, Rust, Java, Kotlin, Swift, C, C++ without toolchain output |
-| `heuristic` | Keyword counting and indentation analysis | All other languages or when no better method is available |
+| `deterministic` | eslint, radon, gocyclo, lizard toolchain output | Toolchain ran successfully and produced findings for the file |
+| `native` | Function read and its branches counted | JS/TS/Python file with no tool result |
+| `heuristic` | Keyword counting and indentation analysis | Any other language without a tool result |
 
-When reporting findings, always use the highest-confidence method available. Never report a heuristic finding for a file that has deterministic toolchain coverage.
+When reporting findings, always use the highest-confidence method available. Never count cyclomatic complexity by hand for a function a tool measured.

@@ -40,3 +40,10 @@ create table password_reset_tokens (
   user_id uuid not null references users(id) on delete cascade,
   created_at timestamptz not null default now()
 );
+
+create table pitch_searches (
+  id bigint generated always as identity primary key,
+  latitude double precision not null,
+  longitude double precision not null,
+  searched_at timestamptz not null default now()
+);

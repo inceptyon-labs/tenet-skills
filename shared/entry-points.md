@@ -12,7 +12,7 @@ Used by `tenet-security`, `tenet-correctness`, and `tenet-api-contract`.
 
 ## The route table
 
-Build a table and persist it to `.healthcheck/tmp/entry-points.md`. One row per entry point.
+Build a table and persist it to `.healthcheck/tmp/{dimension}-entry-points.md`. One row per entry point.
 **Fill in every cell by reading the handler — do not sample, do not leave cells blank.**
 
 | method | path | file:line | auth? | role/authz? | ownership/tenant scope? | input validation? | mutates data? |
@@ -33,13 +33,13 @@ Column meaning:
 
 ### Turning the table into findings
 
-- A **mutating** route with `auth? = no` (and not `public-by-design`) → missing auth
+- A route that changes data or returns non-public data, with `auth? = no` (and not `public-by-design`) → missing auth
   (`major`, `critical` if admin/privileged).
 - A privileged route with `role/authz? = no` → missing authorization (`critical`).
 - A route that fetches/updates a record by id with `ownership/tenant scope? = no` → IDOR /
   tenant leak (`critical` — see `SEC-AUTHZ-IDOR` / `SEC-AUTHZ-TENANT`).
-- A route reading request input with `input validation? = no` → missing validation
-  (`major`).
+- A route reading request input with `input validation? = no`, where you can name the wrong result a
+  bad value causes → missing validation (`major`).
 - A cookie-authenticated mutating route with no CSRF defense and no `SameSite` → CSRF
   (`major`).
 
@@ -56,19 +56,22 @@ that apply (a repo may mix, e.g. Next.js API routes + tRPC).
 ### Express / Fastify / Koa (Node)
 
 ```bash
-git grep -nP "\b(app|router|r|api)\.(get|post|put|patch|delete|all)\s*\(" -- '*.ts' '*.tsx' '*.tsx' '*.js' '*.jsx'
-git grep -nP "\.(use)\s*\(" -- '*.ts' '*.tsx' '*.tsx' '*.js' '*.jsx'   # middleware — note auth middleware & order
+git grep -nP "(?i)\b(r|\w*(app|router|routes|api|server|fastify))\.(get|post|put|patch|delete|all|route)\s*[(<]" -- '*.ts' '*.tsx' '*.mts' '*.cts' '*.js' '*.jsx' '*.mjs' '*.cjs'
+git grep -nP "\.(use|register|addHook)\s*\(" -- '*.ts' '*.tsx' '*.mts' '*.cts' '*.js' '*.jsx' '*.mjs' '*.cjs'   # middleware, plugins, hooks: note auth and order
 ```
 Middleware **order** matters: an auth middleware registered *after* a route, or on the wrong
 router, does not protect it. Confirm the auth middleware actually wraps each route.
 
-### Hono (Cloudflare Workers — Jason's default web backend)
+### Hono
 
 ```bash
-git grep -nP "\.(get|post|put|patch|delete|on|all)\s*\(" -- '*.ts' '*.tsx'
-git grep -nP "\.(use|route)\s*\(" -- '*.ts' '*.tsx'          # middleware mounts & sub-apps
-git grep -nP "\bc\.(req|env|var)\b" -- '*.ts' '*.tsx'         # request access inside handlers
+git grep -nP "\.(get|post|put|patch|delete|on|all|openapi)\s*[(<]" -- '*.ts' '*.tsx' '*.js' '*.mjs'
+git grep -nP "\bcreateRoute\s*\(" -- '*.ts' '*.tsx' '*.js' '*.mjs'      # @hono/zod-openapi: method, path and schemas
+git grep -nP "\.(use|route|mount)\s*\(" -- '*.ts' '*.tsx' '*.js' '*.mjs'  # middleware mounts & sub-apps
+git grep -nP "\bc\.(req|env|var)\b" -- '*.ts' '*.tsx' '*.js' '*.mjs'      # request access inside handlers
 ```
+With `@hono/zod-openapi` the handler is registered by `app.openapi(route, handler)`; read the method, path
+and request schema from the matching `createRoute({...})`.
 Check that `app.use('*', authMiddleware)` or per-route middleware runs before protected
 handlers, and that `c.req.param()/query()/json()` values are validated (often via
 `@hono/zod-validator`). On Workers, also confirm secrets come from `c.env` bindings, not
@@ -87,9 +90,9 @@ middleware, and that mutations scope by `ctx.session.user.id`.
 ### Next.js (App Router + Pages)
 
 ```bash
-git grep -nP "export\s+(async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE)" -- '*app/*route.ts' '*app/*route.js'
+git grep -nP "export\s+(async\s+)?(function|const)\s+(GET|HEAD|POST|PUT|PATCH|DELETE)\b|export\s+(const\s+)?\{[^}]*\b(GET|POST|PUT|PATCH|DELETE)\b" -- '*app/*route.ts' '*app/*route.tsx' '*app/*route.js'
 git ls-files -- '*pages/api/*'                             # every file under pages/api is an endpoint
-git grep -nP "'use server'|\"use server\"" -- '*.ts' '*.tsx'   # server actions are entry points too
+git grep -nP "'use server'|\"use server\"" -- '*.ts' '*.tsx' '*.js' '*.jsx'   # server actions are entry points too
 ```
 Server Actions (`'use server'`) are unauthenticated by default and are real mutation entry
 points — audit them like routes.
@@ -98,17 +101,26 @@ points — audit them like routes.
 
 ```bash
 git ls-files -- '*+server.ts' '*+server.js'            # API endpoints
-git grep -nP "export\s+(const|function)\s+(GET|POST|PUT|PATCH|DELETE)" -- '*+server.ts' '*+server.js'
-git grep -nP "export\s+(const|function)\s+(load|actions)\b" -- '*+page.server.*' '*+layout.server.*'
+git grep -nP "export\s+(async\s+)?(function|const)\s+(GET|HEAD|POST|PUT|PATCH|DELETE|fallback)\b" -- '*+server.ts' '*+server.js'
+git grep -nP "export\s+(async\s+)?(function|const)\s+(load|actions)\b" -- '*+page.server.*' '*+layout.server.*'
+git grep -nP "=\s*(query|form|command|prerender)(\.\w+)?\s*\(" -- '*.remote.ts' '*.remote.js' '*/remote.ts' '*/remote.js'  # remote functions
 ```
 `+page.server.ts` `load` functions **return data to the browser** — a `load` that returns a
 full user/tenant record without field filtering is a data-exposure finding. Form `actions`
 are mutation entry points; verify auth via `locals` and ownership scoping.
 
+**Remote functions** (`query`, `form`, `command`, `prerender` from `$app/server`, in files such as
+`data.remote.ts`) each become a generated HTTP endpoint that anyone can call with any argument, so give
+every one a row. The argument is validated only when the first parameter is a schema: `'unchecked'` means
+no validation. The function has no `event` parameter, so an auth check has to go through
+`getRequestEvent()` or a helper that calls it. A check in the page's `load` does not protect it, and an
+access decision based on `route`, `params` or `url` can be bypassed, because the client supplies them. `form`
+and `command` mutate data.
+
 ### FastAPI / Flask / Django (Python)
 
 ```bash
-git grep -nP "@(app|router|api|blueprint)\.(get|post|put|patch|delete|route)\b" -- '*.py'
+git grep -nP "@(?!mock\.)\w+\.(get|post|put|patch|delete|route|api_route|websocket)\s*\(" -- '*.py'
 git grep -nP "@(login_required|permission_required|requires)\b" -- '*.py'   # auth decorators
 git grep -nP "(path|re_path|url)\s*\(" -- '*urls.py'            # Django routing
 ```
@@ -119,7 +131,7 @@ the body. For Django, check `LoginRequiredMixin`/`permission_required` and query
 ### Go (net/http, chi, gin, echo)
 
 ```bash
-git grep -nP "\.(HandleFunc|Handle|GET|POST|PUT|PATCH|DELETE)\s*\(" -- '*.go'
+git grep -nP "\.(HandleFunc|Handle|GET|POST|PUT|PATCH|DELETE)\s*\(|\.(Get|Post|Put|Patch|Delete|Route|Mount)\s*\(\s*\"/" -- '*.go'
 git grep -nP "\.(Use)\s*\(" -- '*.go'   # middleware
 ```
 
@@ -127,17 +139,26 @@ git grep -nP "\.(Use)\s*\(" -- '*.go'   # middleware
 
 Also treat as entry points: message-queue/event consumers, cron/scheduled jobs that read
 external data, GraphQL resolvers, WebSocket message handlers, file-upload handlers, and
-webhook receivers (verify the signature — see `SEC-WEBHOOK`).
+webhook receivers (verify the signature — see `SEC-AUTH-008`).
 
 ---
 
 ## Non-web entry points (desktop / mobile)
 
-These take input too and are covered by the platform playbooks in the security skill:
+These take input too and are covered by the platform playbooks in the security skill. The pathspecs work
+wherever the app sits in the repo (`src-tauri/`, `apps/desktop/src-tauri/`):
+
+```bash
+git grep -nP "#\[(tauri::command\b|command\])|generate_handler!|invoke_handler" -- '*.rs'          # Tauri commands
+git ls-files -- '*src-tauri/capabilities/*' '*src-tauri/permissions/*' '*src-tauri/tauri*.conf.json'  # Tauri access config
+git grep -nP "ipcMain\.(handle|on)(Once)?\s*\(|ipcMain\.once\s*\(|exposeInMainWorld|setAsDefaultProtocolClient|protocol\.(handle|register\w+)\s*\(" -- '*.ts' '*.mts' '*.cts' '*.js' '*.mjs' '*.cjs'  # Electron
+git grep -nP "\.onOpenURL|\.onContinueUserActivity|\.(task|refreshable|onChange|backgroundTask)\b\s*[({]|Transaction\.updates|didReceiveRemoteNotification|didReceive response|: (AppIntent|UIApplicationDelegate|NSExtensionRequestHandling)\b|BGTaskScheduler" -- '*.swift'  # Apple platforms
+```
 
 - **Tauri**: commands exposed via `#[tauri::command]` and `invoke_handler`; the capability /
   allowlist config; deep-link and file-drop handlers.
 - **Electron**: `ipcMain.handle` / `ipcMain.on` channels; anything reachable from the
   renderer; custom protocol handlers.
 - **iOS/Android**: URL-scheme / universal-link handlers, share extensions, and any parsing of
-  data received from the network or other apps.
+  data received from the network or other apps. For `tenet-correctness` also what starts work in the
+  app: button actions, launch and refresh tasks, purchase updates, notification responses.

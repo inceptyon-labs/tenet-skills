@@ -27,8 +27,10 @@ SOLID violations make code rigid, fragile, and resistant to change. They are lea
 
 Follow `shared/scan-discipline.md` (complete every step, enumerate rather than sample, and §2a:
 report only issues that actually exist), `shared/verification.md` (every finding is confirmed
-against the code before it ships; unconfirmed candidates are dropped, not demoted), and
-`shared/severity.md` (severity is confirmed impact, never a hedge for doubt).
+against the code before it ships; unconfirmed candidates are dropped, not demoted),
+`shared/severity.md` (severity is confirmed impact, never a hedge for doubt),
+`shared/suppressions.md` (honor both mechanisms; set `suppressed` and `suppressed_reason`), and
+`shared/ownership.md` (leave out what another dimension reports).
 
 A finding must exist in this codebase on a path that can run. Do not report hypotheticals, dead
 code, style preferences, or anything an upstream check already prevents. Zero findings for a step
@@ -40,10 +42,9 @@ read the code and its context, decide, move on.
 ```yaml
 support:
   native: [typescript, javascript, python, java]
-  heuristic: [go, rust, kotlin, swift, ruby, php, c#, all others]
+  heuristic: [go, rust, kotlin, swift, dart, ruby, php, c#, all others]
   note: >
-    Native support uses AST-level understanding of class definitions,
-    inheritance, interfaces/protocols, and import graphs. Heuristic
+    Native means classes, inheritance, interfaces and imports are read in full. Heuristic
     support uses pattern matching on keywords, naming conventions,
     and file structure.
 ```
@@ -57,15 +58,10 @@ The only toolchain file consumed is:
 
 ## Rubric
 
-### SRP — Single Responsibility Principle
+Rule IDs, thresholds and severities are in `rubric.md` in this directory. Read it before Step 3. No
+finding in this dimension is `critical`. This section says how to detect each one.
 
-| Condition | Severity | Rationale |
-|---|---|---|
-| Class has 3-4 distinct responsibility groups | minor | Cohesion is weakening; consider splitting on next change |
-| Class has 5-6 distinct responsibility groups | major | God class emerging; actively harms maintainability |
-| Class has 7+ distinct responsibility groups | critical | God class; virtually untestable in isolation |
-| File mixes domain logic with infrastructure concerns | minor | Separation of concerns violation |
-| Single function/method handles 3+ unrelated tasks | minor | Function-level SRP violation |
+### SRP — Single Responsibility Principle
 
 **Responsibility detection method:**
 
@@ -74,8 +70,8 @@ Group methods by semantic clusters based on naming patterns and behavior:
 | Cluster Name | Method Patterns |
 |---|---|
 | Data access | `fetch*`, `load*`, `read*`, `query*`, `find*`, `get*FromDb`, `save*`, `persist*`, `insert*`, `update*`, `delete*`, `remove*` |
-| Presentation | `render*`, `display*`, `format*`, `toString`, `toHTML`, `toJSON`, `print*`, `draw*` |
-| Validation | `validate*`, `check*`, `verify*`, `is*`, `has*`, `can*`, `assert*`, `ensure*` |
+| Presentation | `render*`, `display*`, `format*`, `toHTML`, `print*`, `draw*` |
+| Validation | `validate*`, `check*`, `verify*`, `assert*`, `ensure*` |
 | HTTP/API | `handle*`, `route*`, `middleware*`, `respond*`, `request*`, `endpoint*` |
 | Business logic | `process*`, `calculate*`, `compute*`, `apply*`, `execute*`, `run*`, `perform*` |
 | Notification | `notify*`, `send*`, `email*`, `alert*`, `publish*`, `emit*`, `dispatch*` |
@@ -84,30 +80,19 @@ Group methods by semantic clusters based on naming patterns and behavior:
 | Logging/Monitoring | `log*`, `trace*`, `metric*`, `track*`, `audit*`, `measure*` |
 | Configuration | `configure*`, `setup*`, `init*`, `bootstrap*`, `register*` |
 
-A class with methods spanning 3+ clusters is flagged as an SRP violation.
+A cluster counts only when it holds two or more methods, or has its own collaborator (a database
+handle, a mailer, an analytics client). Predicates (`is*`, `has*`, `can*`), `toString`, `toJSON` and
+simple accessors do not count: a model with `isActive()`, `toString()` and `save()` has one
+responsibility. A class with 3+ counted clusters is an SRP violation.
 
 ### OCP — Open/Closed Principle
-
-| Condition | Severity | Rationale |
-|---|---|---|
-| Switch/if-else chain on type discriminator (3-4 cases) with behavior per case | minor | Should use polymorphism; adding a new type requires modifying this code |
-| Switch/if-else chain on type discriminator (5-7 cases) | major | Modification magnet; every new type touches this function |
-| Switch/if-else chain on type discriminator (8+ cases) | critical | Extreme OCP violation; refactor to strategy/visitor pattern |
-| `instanceof`/`typeof` checks driving different behavior branches | minor | Type-checking anti-pattern; use polymorphism or pattern matching |
 
 **Detection method:**
 - Find `switch` statements and `if/else if` chains where the discriminant is a type field, enum, or `instanceof`/`typeof`/`is`/`as` check
 - Count the number of cases/branches
-- Exclude: exhaustive pattern matching in functional languages (Rust `match`, Haskell `case`), Redux reducers, serialization/deserialization code, factory functions (which are the OCP-compliant solution)
+- Exclude everything listed under Exceptions and Acceptable Patterns, first of all switches whose exhaustiveness the compiler checks
 
 ### LSP — Liskov Substitution Principle
-
-| Condition | Severity | Rationale |
-|---|---|---|
-| Override that throws `NotImplementedError` / `UnsupportedOperationException` | major | Breaks substitutability — callers cannot rely on the base contract |
-| Override that narrows parameter types (contravariance violation) | major | Subtype rejects inputs the base type accepts |
-| Override that widens return types or changes error semantics | minor | Subtle contract breakage; may cause runtime surprises |
-| Override that changes void to throwing or vice versa | minor | Side-effect contract violation |
 
 **Detection method:**
 - Find class inheritance relationships (`extends`, `implements`, `:`, `<`)
@@ -116,13 +101,6 @@ A class with methods spanning 3+ clusters is flagged as an SRP violation.
 
 ### ISP — Interface Segregation Principle
 
-| Condition | Severity | Rationale |
-|---|---|---|
-| Interface/protocol with 8-11 methods | minor | Interface is getting large; clients may depend on methods they don't use |
-| Interface/protocol with 12-15 methods | major | Fat interface; split into role-specific interfaces |
-| Interface/protocol with 16+ methods | critical | Monolithic interface; severe coupling risk |
-| Class implements interface but leaves methods as no-ops or throws | major | ISP violation evidenced by forced empty implementations |
-
 **Detection method:**
 - Find interface/protocol/abstract class definitions
 - Count required methods (exclude default/provided implementations)
@@ -130,26 +108,13 @@ A class with methods spanning 3+ clusters is flagged as an SRP violation.
 
 ### DIP — Dependency Inversion Principle
 
-| Condition | Severity | Rationale |
-|---|---|---|
-| Domain/business module directly imports infrastructure concrete class | minor | Coupling domain logic to a specific implementation |
-| Domain module instantiates infrastructure (`new PostgresClient()`, `new S3Client()`) | major | Hard dependency on infrastructure; untestable without the real service |
-| Multiple domain files import the same concrete infrastructure class | critical | Systemic DIP violation; infrastructure change ripples across domain |
-
 **Detection method:**
 - Identify domain/business-logic modules (directories: `domain/`, `core/`, `models/`, `services/`, `usecases/`, `business/`, `entities/`)
+- `services/` counts as domain only when the repo also has a layer its services are meant to go through (`repositories/`, `adapters/`, `ports/`). Where services call the ORM directly everywhere, that is the design, not a violation
 - Identify infrastructure modules (directories: `infrastructure/`, `infra/`, `adapters/`, `db/`, `database/`, `repositories/`, `external/`, `clients/`)
 - Check if domain modules directly import from infrastructure modules
 - Look for `new` instantiation of infrastructure classes within domain code
 - Common infrastructure classes: `*Client`, `*Repository` (concrete, not interface), `*Connection`, `*Pool`, `*Driver`, `*Adapter` (concrete)
-
-### Info-Level Observations
-
-The following do NOT affect the score but are reported as `info`:
-- Classes with 2 responsibility clusters (approaching SRP threshold)
-- Interfaces with 6-7 methods (approaching ISP threshold)
-- Opportunities to introduce dependency injection
-- Sealed/final classes that could benefit from an interface for testability
 
 ## Procedure
 
@@ -165,12 +130,9 @@ Determine primary language, all languages present, and file counts.
 
 Scan the directory structure to identify domain vs. infrastructure vs. presentation layers:
 
-```
-# Look for conventional directory structures
-Glob: **/domain/**  **/core/**  **/models/**  **/services/**  **/usecases/**
-Glob: **/infrastructure/**  **/infra/**  **/adapters/**  **/db/**  **/repositories/**
-Glob: **/presentation/**  **/views/**  **/controllers/**  **/routes/**  **/handlers/**
-Glob: **/shared/**  **/common/**  **/utils/**  **/lib/**
+```bash
+git ls-files | grep -oiE '(^|.*/)(domain|core|models|services|usecases|business|entities|infrastructure|infra|adapters|ports|db|database|repositories|external|clients|presentation|views|controllers|routes|handlers)/' \
+  | sort | uniq -c | sort -rn | head -60
 ```
 
 If no conventional structure is detected, infer layers from file contents and import patterns.
@@ -181,7 +143,7 @@ For each class/module in the codebase:
 
 1. List all public methods
 2. Classify each method into a responsibility cluster (see table above)
-3. Count distinct clusters
+3. Count distinct clusters, applying the counting rule above
 4. If 3+ clusters, emit a finding with severity per rubric
 
 Also check for function-level SRP violations in non-OOP code: functions that mix I/O, computation, and side effects.
@@ -190,14 +152,12 @@ Also check for function-level SRP violations in non-OOP code: functions that mix
 
 Search for switch statements and if/else chains:
 
-```
-# Patterns to search
-switch (*.type)
-switch (*.kind)
-if (x instanceof ...)
-if (typeof x === ...)
-if (x.type === ...)
-if isinstance(x, ...)
+```bash
+# A switch, when or match on a value
+git grep -nP "\bswitch\s*\(|\bswitch\s+[\w.]+\s*\{|\bwhen\s*\(|^\s*match\s+.+:\s*$" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' '*.py' '*.go' '*.java' '*.kt' '*.swift' '*.dart' '*.cs' '*.php'
+
+# Type checks and comparisons against a type tag
+git grep -nP "\binstanceof\b|\btypeof\s+[\w.]+\s*===?|\bisinstance\(|\.(type|kind)\s*===?\s*['\"]" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' '*.py' '*.java' '*.kt' '*.dart' '*.php'
 ```
 
 For each match:
@@ -229,13 +189,14 @@ Using the architectural boundaries from Step 2:
 1. For each file in domain/business directories, read its imports
 2. Flag imports of concrete infrastructure classes
 3. Flag `new` instantiation of infrastructure classes
-4. Count how many domain files share the same concrete dependency (for critical threshold)
+4. Count how many domain files share the same concrete dependency (3+ is one systemic finding)
 
 ### Step 8: Classify Findings
 
 Each finding MUST include:
 - `dimension`: `"solid"`
-- `severity`: per rubric above
+- `rule_id`: the ID in `rubric.md`, e.g. `SOLID-002`
+- `severity`: per `rubric.md`
 - `title`: e.g., "SRP: UserService has 6 distinct responsibilities"
 - `description`: 2-4 sentences explaining the violation and its consequences
 - `file`: repo-relative path
@@ -273,9 +234,10 @@ Info findings do NOT affect the score.
   "avg_interface_methods": 5.1,
   "max_interface_methods": 18,
   "domain_infra_imports": 12,
+  "suppressed_count": 0,
   "confidence_breakdown": {
-    "native": 40,
-    "heuristic": 8
+    "native": 16,
+    "heuristic": 2
   }
 }
 ```
@@ -289,11 +251,20 @@ Write the dimension report to `.healthcheck/reports/solid.json`:
   "key": "solid",
   "score": 82,
   "weight": 1.1,
-  "skill_version": "1.0.0",
+  "skill_version": "1.1.0",
   "applicable": true,
-  "notes": "Analyzed 48 classes and 15 interfaces. 3 god classes detected (UserService, AppController, DataManager). 5 DIP violations where domain modules directly instantiate infrastructure. Strongest area: LSP (only 1 violation).",
+  "notes": "Analyzed 48 classes and 15 interfaces: 6 major and 12 minor findings. 3 god classes (UserService, AppController, DataManager). 5 DIP violations where domain modules import infrastructure. Strongest area: LSP (only 1 violation).",
   "metrics": { ... },
-  "findings": [ ... ]
+  "checks": [
+    { "name": "Single responsibility", "status": "failed", "count": 7, "description": "48 classes grouped by responsibility" },
+    { "name": "Type switches (OCP)", "status": "failed", "count": 3 },
+    { "name": "Override contracts (LSP)", "status": "failed", "count": 1 },
+    { "name": "Interface size (ISP)", "status": "failed", "count": 2 },
+    { "name": "Dependency direction (DIP)", "status": "failed", "count": 5 }
+  ],
+  "findings": [
+    { "rule_id": "SOLID-002", "severity": "major", "title": "SRP: UserService has 6 distinct responsibilities", "file": "src/services/user-service.ts", "line": 12, "confidence": "native", ... }
+  ]
 }
 ```
 
@@ -304,17 +275,12 @@ Write the dimension report to `.healthcheck/reports/solid.json`:
 ## Constraints
 
 - **Judgment-based, not toolchain-based:** This skill reads source code and reasons about design. There are no deterministic tools for SOLID analysis. All findings have confidence `native` or `heuristic`.
-- **No false positives on acceptable patterns:** Do NOT flag the following as OCP violations:
-  - Redux reducers (switch on action.type is idiomatic)
-  - Serialization/deserialization switch statements
-  - Factory functions/methods (these ARE the OCP-compliant pattern)
-  - Exhaustive pattern matching in Rust, Scala, Haskell, F#
-  - Simple value-mapping switches (e.g., enum to string label)
-- **No false positives on DIP in small projects:** If the project has fewer than 10 source files or no clear layered architecture, skip DIP analysis and note it in `notes`.
+- **No false positives on acceptable patterns:** Do NOT flag anything listed under Exceptions and Acceptable Patterns.
+- **No false positives on DIP in small projects:** If the project has fewer than 10 source files or no clear layered architecture, skip DIP analysis and note it in `notes`. With fewer than 10 source files, also require one more cluster for each SRP threshold.
 - **Respect .gitignore:** Only analyze files tracked by git (`git ls-files`).
 - **Exclude generated code:** Skip `*.generated.*`, `*.min.js`, `dist/`, `build/`, `vendor/`, `node_modules/`.
 - **Exclude test files from SRP analysis:** Test helper classes with many methods are not SRP violations.
-- **Max findings cap:** Emit at most 50 findings. Keep all critical, then major, then minor, then info. Add an info finding noting omitted count.
+- **Max findings cap:** Emit at most 50 findings. Keep all major, then minor, then info. State the omitted count in `notes`. The score uses the emitted findings.
 - **Scoring math is pure:** The score formula is arithmetic only — no LLM judgment in the number.
 - **Be conservative:** When uncertain whether a pattern is a violation, omit it. Do not park uncertainty at `info`. SOLID is contextual — a class with 3 responsibility clusters may be perfectly fine if it is a facade or orchestrator by design.
 - **No positive findings:** Do NOT emit findings for well-implemented patterns ("this class correctly uses the strategy pattern"). Positive observations belong in the `dimension.notes` field. The findings array is exclusively for things that need attention or conscious decisions. Every finding — including `info` — must describe something the developer could change.
@@ -388,7 +354,7 @@ export class UserService {
 
 ## Verification
 - Run: `npm test` to confirm all tests pass
-- Run: `grep -rn "class.*Service" src/services/` and confirm no service has more than 10 methods
+- Run: `git grep -n "class.*Service" -- '*services/*'` and confirm no service has more than 10 methods
 - Run: `npx tsc --noEmit` to confirm no type errors
 ```
 
@@ -460,8 +426,8 @@ function calculateShipping(order: Order): number {
 - Keep individual strategy files small (under 30 lines each)
 
 ## Verification
-- Run: `npm test -- --testPathPattern=shipping`
-- Run: `grep -rn "switch.*shippingMethod" src/` — should return zero matches
+- Run the project's test command for `src/shipping`
+- Run: `git grep -n "switch.*shippingMethod"` — should return zero matches
 - Confirm each strategy file exists and implements the interface: `ls src/shipping/strategies/`
 ```
 
@@ -534,7 +500,7 @@ export class OrderProcessor {
 - Do not introduce a DI framework unless one is already in use
 
 ## Verification
-- Run: `grep -rn "from.*infrastructure" src/domain/` — should return zero matches
+- Run: `git grep -n "from.*infrastructure" -- '*domain/*'` — should return zero matches
 - Run: `npm test` to confirm all tests pass
 - Run: `npx tsc --noEmit` to confirm no type errors
 - Inspect `src/domain/order-processor.ts` imports — should only reference domain types and ports
@@ -547,7 +513,7 @@ export class OrderProcessor {
 | `native` | Skill's own analysis of TS/JS/Python/Java class structures, imports, and inheritance | Primary language is natively supported |
 | `heuristic` | Pattern matching on keywords, naming conventions, file structure | Language without first-class class/interface parsing support |
 
-Note: This skill never produces `deterministic` findings — SOLID analysis is inherently judgment-based. The `tree_sitter` tier is not used since the analysis requires semantic understanding beyond AST structure.
+Note: This skill never produces `deterministic` findings — SOLID analysis is inherently judgment-based.
 
 ## Exceptions and Acceptable Patterns
 
@@ -558,7 +524,7 @@ The following are NOT violations and must NOT be flagged:
 | Redux reducers with switch on `action.type` | Idiomatic Redux; adding actions does not modify the reducer's contract |
 | Factory functions/classes | Factories ARE the OCP-compliant creation pattern |
 | Serialization codec switches (JSON, XML, Protobuf) | These are typically exhaustive and stable |
-| Rust `match` / Scala `match` / Haskell `case` | Exhaustive pattern matching enforced by compiler |
+| `match`/`switch`/`when` whose exhaustiveness the compiler checks: Rust, Scala, Haskell, F#, a Swift `switch` with no `default`, Dart sealed types and enums, a Kotlin `when` expression with no `else`, a TypeScript union with a `never` check | Adding a case makes every unhandled switch a compile error |
 | Facade/Orchestrator classes | Intentionally coordinate multiple responsibilities by delegating |
 | Controller classes in MVC | Route handlers naturally touch multiple services; they are composition roots |
 | Simple enum-to-string mapping switches | Pure data mapping, no behavioral branching |

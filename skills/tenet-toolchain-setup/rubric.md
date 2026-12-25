@@ -10,6 +10,7 @@ This skill does not produce scored findings. It generates configuration artifact
 | `.healthcheck/project-needs.json` | Valid JSON, all project signals checked |
 | `.healthcheck/install-tools.sh` | Valid shell script, platform-appropriate commands |
 | `.healthcheck.toml` | Valid TOML, all sections present, sensible defaults |
+| `.healthcheck/.gitignore` | Contains `*`; `git ls-files -- .healthcheck` prints nothing |
 
 ## No fix_prompts
 

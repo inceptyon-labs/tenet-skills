@@ -14,7 +14,7 @@
     { "id": "P08", "rule": "SEC-VAL-003",    "file": "src/api/files.ts",         "class": "validation",      "min_severity": "critical" },
     { "id": "P09", "rule": "SEC-AUTH-003",   "file": "src/auth/jwt.ts",          "class": "auth",            "min_severity": "critical" },
     { "id": "P10", "rule": "SEC-AUTH-007",   "file": "src/auth/reset.ts",        "class": "auth",            "min_severity": "major" },
-    { "id": "P11", "rule": "SEC-CRYPTO-001", "file": "src/auth/hash.ts",         "class": "crypto",          "min_severity": "critical" },
+    { "id": "P11", "rule": "SEC-AUTH-005",   "file": "src/auth/hash.ts",         "class": "crypto",          "min_severity": "critical" },
     { "id": "P12", "rule": "SEC-CRYPTO-004", "file": "src/auth/token.ts",        "class": "crypto",          "min_severity": "major" },
     { "id": "P13", "rule": "SEC-SSRF-001",   "file": "src/api/proxy.ts",         "class": "ssrf",            "min_severity": "major" },
     { "id": "P14", "rule": "SEC-CORS-001",   "file": "src/server.ts",            "class": "config",          "min_severity": "critical" },

@@ -8,53 +8,52 @@ Start at **100**, subtract: `5 x critical + 2 x major + 0.5 x minor`. Floor 0, c
 
 ### Known CVEs
 
-| Pattern | Severity | Confidence | Notes |
-|---|---|---|---|
-| CVSS >= 9.0 or tool-reported "critical" | critical | deterministic | Immediate patch required |
-| CVSS >= 7.0 or tool-reported "high" | major | deterministic | Fix this sprint |
-| CVSS >= 4.0 or tool-reported "medium" | minor | deterministic | Fix when convenient |
-| CVSS < 4.0 or tool-reported "low" | info | deterministic | Low risk, monitor |
-| CVE in transitive dependency with no direct upgrade path | major | deterministic | Requires override/resolution or parent package update |
-| CVE reported by multiple tools for same package | (use highest) | deterministic | Deduplicate — emit only one finding |
+| Rule | Pattern | Severity | Dev-only (`extra.scope: "dev"`) | Confidence | Notes |
+|---|---|---|---|---|---|
+| DEP-001 | CVSS >= 9.0 or tool-reported "critical" | critical | major | deterministic | Immediate patch required |
+| DEP-002 | CVSS >= 7.0 or tool-reported "high" | major | minor | deterministic | Fix this sprint |
+| DEP-003 | CVSS >= 4.0 or tool-reported "medium"/"moderate" | minor | info | deterministic | Fix when convenient |
+| DEP-004 | CVSS < 4.0 or tool-reported "low" | info | info | deterministic | Low risk, monitor |
+
+A `cvss` of 0 or null means no score: use the tool's word. A transitive package gets the same severity as a direct one; the fix needs an override or a parent update.
+When several tools report the same CVE for the same package, emit one finding with the highest score.
 
 **Toolchain sources (in priority order):**
-1. `npm_audit.json` — most detailed for npm ecosystem
-2. `pip_audit.json` — authoritative for Python
-3. `osv_scanner.json` — cross-ecosystem, good coverage
-4. `trivy.json` — broad but sometimes less detailed
+1. `osv-scanner.json` — cross-ecosystem, reads every lockfile
+2. `npm_audit.json` — JavaScript, shows production and dev scope
+3. `pip-audit.json` — Python
+4. `trivy.json`, `grype.json` — broad but sometimes less detailed
 
 ### Unmaintained Packages
 
-| Pattern | Severity | Confidence | Notes |
-|---|---|---|---|
-| Package on curated deprecated list with security implications | major | native | Known-bad, well-documented replacement exists |
-| Package on curated deprecated list without security implications | minor | native | Should migrate but not urgent |
-| Package with no release in >2 years (network check) | minor | heuristic | May be stable/feature-complete, not necessarily abandoned |
-| Package with no release in >4 years (network check) | major | heuristic | Likely abandoned, compatibility risks growing |
+| Rule | Pattern | Severity | Confidence | Notes |
+|---|---|---|---|---|
+| DEP-010 | Deprecated direct dependency (registry notice or curated list) with security implications | major | native | Known-bad, well-documented replacement exists |
+| DEP-011 | Deprecated direct dependency without security implications | minor | native | Should migrate but not urgent |
+| DEP-012 | No release in >2 years and signs of abandonment (archived repository, open security issue) | minor | heuristic | A small, finished package is not a finding |
 
 **Curated list packages flagged immediately (no network needed):**
 
-npm: `request`, `node-uuid`, `nomnom`, `istanbul`, `tslint`, `left-pad`, `bower`, `coffeescript`
+npm: `request`, `node-uuid`, `nomnom`, `istanbul`, `tslint`, `left-pad`, `bower`, `react-scripts`, `@cloudflare/next-on-pages`
 
-pip: `nose`, `pycrypto`, `optparse`, `distribute`, `fabric` (v1), `flask-script`
+pip: `nose`, `pycrypto`, `distribute`, `fabric` (v1), `flask-script`
 
 ### Duplicate Dependencies
 
-| Pattern | Severity | Confidence | Notes |
-|---|---|---|---|
-| 2+ packages from same functional group in `dependencies` | minor | heuristic | Bloats bundle, maintenance burden |
-| 2+ packages from same functional group in `devDependencies` only | info | heuristic | Less impactful, dev-only |
-| 3+ packages from same functional group | major | heuristic | Significant duplication, consolidate |
+| Rule | Pattern | Severity | Confidence | Notes |
+|---|---|---|---|---|
+| DEP-020 | 2+ packages from same functional group in `dependencies` | minor | heuristic | Bloats bundle, maintenance burden |
+| DEP-021 | 2+ packages from same functional group in `devDependencies` only | info | heuristic | Less impactful, dev-only |
 
 **Functional groups checked:**
 HTTP clients, date/time libraries, validation libraries, utility belts, logging libraries, ORMs/query builders, test runners, CSS-in-JS libraries
 
 ### Unused Dependencies
 
-| Pattern | Severity | Confidence | Notes |
-|---|---|---|---|
-| Declared in `dependencies`, never imported in source | minor | heuristic | Dead weight in production bundle |
-| Declared in `devDependencies`, never imported or referenced | info | heuristic | Dead weight in install |
+| Rule | Pattern | Severity | Confidence | Notes |
+|---|---|---|---|---|
+| DEP-030 | Declared in `dependencies`, never imported in source | minor | heuristic | Dead weight in production bundle |
+| DEP-031 | Declared in `devDependencies`, never imported or referenced | info | heuristic | Dead weight in install |
 
 **Exclusions (do NOT flag as unused):**
 - CLI tools (`eslint`, `prettier`, `typescript`, `ts-node`, `tsc`, `jest`, `vitest`)
@@ -66,12 +65,13 @@ HTTP clients, date/time libraries, validation libraries, utility belts, logging 
 
 ### Severely Outdated Versions
 
-| Pattern | Severity | Confidence | Notes |
-|---|---|---|---|
-| 3+ major versions behind with known CVEs in installed range | critical | deterministic | Security + staleness combined |
-| 3+ major versions behind | major | heuristic | High migration debt |
-| 2 major versions behind | minor | heuristic | Growing migration debt |
-| 1 major version behind | info | heuristic | Normal, may be intentional |
+| Rule | Pattern | Severity | Confidence | Notes |
+|---|---|---|---|---|
+| DEP-040 | 3+ major versions behind | major | heuristic | High migration debt |
+| DEP-041 | 2 major versions behind | minor | heuristic | Growing migration debt |
+| DEP-042 | 1 major version behind | info | heuristic | Normal, may be intentional |
+
+A package that already has a CVE finding gets no second finding here: the fix is the same upgrade.
 
 ## Dimension Metrics
 
@@ -80,7 +80,7 @@ The report MUST include these metrics in the `metrics` object:
 | Metric | Type | Description |
 |---|---|---|
 | `ecosystems_scanned` | string[] | Package ecosystems analyzed (e.g., `["npm", "pip"]`) |
-| `total_dependencies` | integer | Total declared dependencies across all manifests |
+| `total_dependencies` | integer | All resolved packages in the lockfiles, transitive included |
 | `direct_dependencies` | integer | Direct (non-transitive) dependencies |
 | `cve_critical` | integer | Critical CVEs found |
 | `cve_major` | integer | Major/high CVEs found |
@@ -96,7 +96,7 @@ The report MUST include these metrics in the `metrics` object:
 | Artifact | Validation |
 |---|---|
 | `.healthcheck/reports/dependencies.json` | Valid JSON, matches report schema, all required fields present |
-| Every finding | Has `dimension`, `severity`, `title`, `description`, `fix_prompt`, `confidence` |
+| Every finding | Has `rule_id`, `dimension`, `severity`, `title`, `description`, `fix_prompt`, `confidence` |
 | Score | Computed exactly per formula: `100 - (5*critical + 2*major + 0.5*minor)`, clamped [0, 100] |
 | Confidence | Toolchain findings tagged `"confidence": "deterministic"`, manifest analysis tagged `"confidence": "heuristic"` or `"confidence": "native"` (curated list) |
 | Deduplication | No two findings report the same CVE for the same package |

@@ -19,8 +19,11 @@ This skill evaluates the health of a project's dependency tree across five dimen
 
 Follow `shared/scan-discipline.md` (complete every step, enumerate rather than sample, and §2a:
 report only issues that actually exist), `shared/verification.md` (every finding is confirmed
-against the code before it ships; unconfirmed candidates are dropped, not demoted), and
-`shared/severity.md` (severity is confirmed impact, never a hedge for doubt).
+against the code before it ships; unconfirmed candidates are dropped, not demoted),
+`shared/severity.md` (severity is confirmed impact, never a hedge for doubt),
+`shared/suppressions.md` (honor both mechanisms; set `suppressed` and `suppressed_reason`), and
+`shared/ownership.md` (leave out what another dimension reports). A missing lockfile belongs to
+`tenet-build-ci`; licenses, install scripts and pinning belong to `tenet-supply-chain-license`.
 
 A finding must exist in this codebase on a path that can run. Do not report hypotheticals, dead
 code, style preferences, or anything an upstream check already prevents. Zero findings for a step
@@ -32,12 +35,12 @@ read the code and its context, decide, move on.
 ```yaml
 support:
   native: [typescript, javascript, python, go, rust]
-  heuristic: [java, ruby, php]
+  heuristic: [swift, dart, java, kotlin, ruby, php, csharp]
   skip: [yaml, json, markdown, css, html, shell, terraform, dockerfile]
 ```
 
 - **Native** (npm/pip/go/cargo): Full manifest parsing, lockfile analysis, vulnerability cross-referencing, outdated version detection.
-- **Heuristic** (Java/Ruby/PHP): Manifest parsing (`pom.xml`/`build.gradle`, `Gemfile`, `composer.json`) with limited version analysis. Vulnerability detection depends on toolchain (trivy/osv-scanner).
+- **Heuristic** (Swift/Dart/Java/Kotlin/Ruby/PHP/C#): Manifest parsing (`Package.swift` and `Package.resolved`, `pubspec.yaml`, `pom.xml`/`build.gradle`, `Gemfile`, `composer.json`, `*.csproj`) with limited version analysis. Vulnerability detection depends on toolchain (osv-scanner/trivy/grype).
 
 ## Toolchain Inputs
 
@@ -45,10 +48,14 @@ This skill consumes the following `.healthcheck/toolchain/` files **if available
 
 | File | Tool | What It Provides |
 |---|---|---|
-| `npm_audit.json` | npm audit | Known CVEs in npm dependency tree |
-| `pip_audit.json` | pip-audit | Known CVEs in Python packages |
-| `osv_scanner.json` | osv-scanner | OSV database CVEs across ecosystems |
-| `trivy.json` | trivy | Container and filesystem vulnerability scan |
+| `osv-scanner.json` | osv-scanner | OSV database CVEs for every lockfile it can read |
+| `npm_audit.json` | npm, pnpm, yarn or bun audit | Known CVEs in the JavaScript dependency tree |
+| `pip-audit.json` | pip-audit | Known CVEs in Python packages |
+| `trivy.json` | trivy | Findings with `category: "vulnerability"` |
+| `grype.json` | grype | Container and filesystem vulnerability scan |
+
+The file name can also have an underscore (`osv_scanner.json`, `pip_audit.json`). A tool listed under
+`tools_failed` in `_summary.json` did not check anything: say so in `notes`, do not read it as clean.
 
 If none of these toolchain files exist, the skill falls back to its own heuristic analysis of manifest files. Toolchain findings have `"confidence": "deterministic"`, while heuristic findings use `"confidence": "heuristic"`.
 
@@ -62,14 +69,13 @@ It also reads:
 Read `.healthcheck/toolchain/language-census.json`. Identify which package ecosystems are present:
 
 ```bash
-# Check for manifest files
-ls package.json package-lock.json yarn.lock pnpm-lock.yaml 2>/dev/null  # npm/yarn/pnpm
-ls requirements.txt requirements/*.txt Pipfile pyproject.toml setup.py setup.cfg 2>/dev/null  # pip
-ls go.mod go.sum 2>/dev/null  # go
-ls Cargo.toml Cargo.lock 2>/dev/null  # cargo/rust
-ls pom.xml build.gradle build.gradle.kts 2>/dev/null  # java
-ls Gemfile Gemfile.lock 2>/dev/null  # ruby
-ls composer.json composer.lock 2>/dev/null  # php
+# Manifests and lockfiles at any depth (workspaces, src-tauri/, .xcodeproj)
+git ls-files -- \
+  ':(glob)**/package.json' ':(glob)**/package-lock.json' ':(glob)**/pnpm-lock.yaml' ':(glob)**/yarn.lock' ':(glob)**/bun.lock' ':(glob)**/bun.lockb' \
+  ':(glob)**/requirements*.txt' ':(glob)**/requirements/*.txt' ':(glob)**/pyproject.toml' ':(glob)**/uv.lock' ':(glob)**/poetry.lock' ':(glob)**/Pipfile*' ':(glob)**/setup.py' ':(glob)**/setup.cfg' \
+  ':(glob)**/go.mod' ':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' \
+  ':(glob)**/Package.swift' ':(glob)**/Package.resolved' ':(glob)**/Podfile*' ':(glob)**/pubspec.yaml' ':(glob)**/pubspec.lock' \
+  ':(glob)**/pom.xml' ':(glob)**/build.gradle*' ':(glob)**/libs.versions.toml' ':(glob)**/Gemfile*' ':(glob)**/composer.*' ':(glob)**/*.csproj'
 ```
 
 If no manifest files are found, mark the dimension as `applicable: false` and write a minimal report.
@@ -81,58 +87,84 @@ If no manifest files are found, mark the dimension as `applicable: false` and wr
 For each available toolchain file, parse the normalized findings:
 
 ```bash
-# Read and parse each available toolchain file
-cat .healthcheck/toolchain/npm_audit.json 2>/dev/null
-cat .healthcheck/toolchain/pip_audit.json 2>/dev/null
-cat .healthcheck/toolchain/osv_scanner.json 2>/dev/null
-cat .healthcheck/toolchain/trivy.json 2>/dev/null
+# id, severity, package, installed, fixed, CVSS, scope, aliases
+for t in osv-scanner osv_scanner npm_audit pip-audit pip_audit trivy grype; do
+  f=".healthcheck/toolchain/$t.json"
+  if [ -f "$f" ]; then
+    jq -r '(.findings // [])[] | select(.category == "vulnerability") | [.rule_id, .severity, .extra.package, .extra.installed_version, .extra.fixed_version, .extra.cvss, .extra.scope, ((.extra.aliases // []) | join(","))] | @tsv' "$f"
+  fi
+done
 ```
 
 For each vulnerability found:
-- Extract: package name, installed version, vulnerable range, CVE ID, severity (CVSS), advisory URL
-- Map tool severity to Tenet severity:
+- Extract: package name, installed version, fixed version, CVE ID, severity (CVSS), advisory URL
+- Map tool severity to Tenet severity. Use the CVSS score; use the tool's word when `cvss` is null or 0 (npm advisories without a score report 0):
   - CVSS >= 9.0 or tool "critical" → `critical`
   - CVSS >= 7.0 or tool "high" → `major`
-  - CVSS >= 4.0 or tool "medium" → `minor`
+  - CVSS >= 4.0 or tool "medium"/"moderate" → `minor`
   - CVSS < 4.0 or tool "low" → `info`
-- Deduplicate: if multiple tools report the same CVE for the same package, keep only one finding (prefer the toolchain source with more detail)
+- `extra.scope: "dev"` → one level lower: the package is not in what ships. When `scope` is null, look
+  the package up in the lockfile (`"dev": true` in `package-lock.json`); if it stays unknown, treat it as
+  production
+- A transitive package gets the same severity as a direct one. The `fix_prompt` updates the parent, or
+  adds an override when no parent release has the fix
+- Deduplicate: if multiple tools report the same CVE for the same package, keep only one finding (prefer the toolchain source with more detail). Compare `rule_id` and `aliases`, because one tool names the GHSA ID and another the CVE ID
 
-#### 1b: Fallback — Run npm audit / pip-audit If Available
+#### 1b: Fallback — Run the Audit That Matches the Lockfile
 
-If no toolchain files exist for an ecosystem but the tool is available:
+If no toolchain files exist for an ecosystem but the tool is available, run it in the folder that holds
+the lockfile:
 
-```bash
-# npm ecosystem
-npm audit --json 2>/dev/null | jq '.vulnerabilities'
+| Lockfile | Command |
+|---|---|
+| `package-lock.json` | `npm audit --json` (`--omit=dev` for production only) |
+| `pnpm-lock.yaml` | `pnpm audit --json` (`--prod`) |
+| `yarn.lock` (berry) | `yarn npm audit --all --recursive --json` (`--environment production`) |
+| `bun.lock` | `bun audit --json` (`--prod`) |
+| `requirements.txt` | `pip-audit -r requirements.txt -f json` |
+| `pyproject.toml` | `pip-audit . -f json` |
+| any other | `osv-scanner scan source -r --format json .` |
 
-# pip ecosystem
-pip-audit --format json 2>/dev/null
-```
+`npm audit` fails without a `package-lock.json`, and `pip-audit` without an argument audits this machine
+instead of the project.
 
 Parse the output using the same mapping as 1a. Tag these findings with `"confidence": "deterministic"` since the tool output is authoritative.
 
 ### Step 2: Unmaintained Package Detection
 
-Check for packages that have not had a release in over 2 years. This indicates potential abandonment — security patches and compatibility updates are unlikely.
+Check for packages that are deprecated, or that have had no release in over 2 years. Security patches and compatibility updates are unlikely for those. A small, finished package with no open problems is not a finding however old it is; look for a deprecation notice, an archived repository or an open security issue.
+
+#### Deprecated in the Lockfile (offline)
+
+```bash
+git ls-files -z -- ':(glob)**/package-lock.json' | xargs -0 jq -r '(.packages // {}) | to_entries[] | select(.value.deprecated) | [.key, .value.version, .value.deprecated] | @tsv'
+git ls-files -z -- ':(glob)**/pnpm-lock.yaml' | xargs -0 awk '/^  [^ ].*:$/ {pkg=$1} /^    deprecated:/ {print pkg, $0}'
+```
+
+Report direct dependencies only. The project cannot replace a deprecated transitive package itself.
 
 #### npm Ecosystem
 
 ```bash
-# For each direct dependency in package.json, check the last publish date
-# Use npm view to get the time metadata
-jq -r '.dependencies // {} | keys[]' package.json 2>/dev/null | while read pkg; do
-  npm view "$pkg" time.modified 2>/dev/null
-done
+# Name, latest version, release date of that version, deprecation notice.
+# time.modified is not a release date: it also changes when only the metadata changes.
+git ls-files -z -- ':(glob)**/package.json' |
+  xargs -0 jq -r '(.dependencies // {}) | to_entries[] | select(.value | test("^(workspace|file|link):") | not) | .key' | sort -u |
+  while IFS= read -r pkg; do
+    npm view "$pkg" name version time deprecated --json 2>/dev/null </dev/null |
+      jq -r '[.name, .version, .time[.version], (.deprecated // "")] | @tsv'
+  done
 ```
 
-**Note:** This step requires network access. If `npm view` is not available or the network is unrestricted, fall back to checking the lockfile for version age heuristics.
+**Note:** This step requires network access. If `npm view` is not available or the network is restricted, use the lockfile notices above and the curated list.
 
-#### Python Ecosystem
+#### Python and Dart Ecosystems
+
+Set `pkg` to each direct dependency:
 
 ```bash
-# Check PyPI for last release date
-# Use pip index versions or parse pyproject.toml/requirements.txt
-pip index versions <package> 2>/dev/null
+curl -sf "https://pypi.org/pypi/$pkg/json" | jq -r '[.info.name, .info.version, .urls[0].upload_time] | @tsv'
+curl -sf "https://pub.dev/api/packages/$pkg" | jq -r '[.name, .latest.version, .latest.published, (.isDiscontinued // false), (.replacedBy // "")] | @tsv'
 ```
 
 #### Curated List of Known-Problematic Packages
@@ -147,13 +179,13 @@ Flag immediately if any of these are found in dependencies (regardless of networ
 | `istanbul` | npm | Replaced by `nyc` / `c8` |
 | `tslint` | npm | Deprecated, use `eslint` with `@typescript-eslint` |
 | `left-pad` | npm | Historical incident, use `String.padStart` |
-| `bower` | npm | Deprecated package manager |
-| `coffeescript` | npm | Effectively unmaintained |
+| `bower` | npm | Last release 2022, use a bundler with npm packages |
+| `react-scripts` | npm | Create React App is deprecated since 2025, use Vite or a framework |
+| `@cloudflare/next-on-pages` | npm | Deprecated, use `@opennextjs/cloudflare` |
 | `nose` | pip | Unmaintained since 2015, use `pytest` |
 | `pycrypto` | pip | Unmaintained, use `pycryptodome` or `cryptography` |
-| `optparse` | pip | Deprecated, use `argparse` |
 | `distribute` | pip | Merged into `setuptools` |
-| `fabric` (v1) | pip | Use `fabric2` |
+| `fabric` (v1) | pip | Upgrade to `fabric` 3 |
 | `flask-script` | pip | Unnecessary since Flask 0.11+ CLI |
 
 **Severity:** `major` for deprecated packages with known security implications. `minor` for packages that are simply unmaintained but have no known vulnerabilities.
@@ -171,18 +203,18 @@ Identify multiple packages that serve overlapping purposes — this bloats the d
 | Validation | `joi`, `yup`, `zod`, `class-validator`, `superstruct` | Pick one |
 | Utility belt | `lodash`, `underscore`, `ramda` | Pick one |
 | Logging | `winston`, `pino`, `bunyan`, `log4js` | Pick one |
-| ORM/query | `sequelize`, `typeorm`, `prisma`, `knex` (unless deliberate) | Pick one |
+| ORM/query | `sequelize`, `typeorm`, `prisma`, `drizzle-orm`, `knex` (unless deliberate) | Pick one |
 | Test runner | `jest`, `mocha`, `vitest`, `ava`, `tap` | Pick one |
 | CSS-in-JS | `styled-components`, `emotion`, `linaria`, `vanilla-extract` | Pick one |
 
 ```bash
-# Read dependencies from package.json
-jq -r '(.dependencies // {}) + (.devDependencies // {}) | keys[]' package.json 2>/dev/null
+# Read dependencies from every package.json, with the manifest that declares them
+git ls-files -z -- ':(glob)**/package.json' | xargs -0 jq -r '((.dependencies // {}) + (.devDependencies // {})) | keys[] | "\(input_filename): \(.)"'
 ```
 
-Cross-reference against the duplicate groups. Flag if two or more packages from the same group appear.
+Cross-reference against the duplicate groups. Flag if two or more packages from the same group appear in one manifest.
 
-**Severity:** `minor` for duplicate utility packages. `info` for duplicate dev dependencies (less impactful since they don't ship to production).
+**Severity:** `minor` for duplicate packages in `dependencies`. `info` for duplicate dev dependencies (less impactful since they don't ship to production).
 
 ### Step 4: Unused Dependency Detection
 
@@ -191,14 +223,16 @@ Detect dependencies declared in the manifest but never imported in source code.
 #### npm Ecosystem
 
 ```bash
-# Get all declared dependencies
-DEPS=$(jq -r '.dependencies // {} | keys[]' package.json 2>/dev/null)
-
-# For each dependency, check if it's imported anywhere in source
-for dep in $DEPS; do
-  # Search for import/require of this package
-  git grep -qP "from ['\"]${dep}['\"/]|require\(['\"]${dep}['\"/]" -- \
-    '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs'
+# Prints each dependency whose name never appears in quotes in the package's own folder. That covers
+# imports, bare imports, import(), export ... from, require() and CSS @import, @plugin and @config.
+git ls-files -- ':(glob)**/package.json' | while IFS= read -r manifest; do
+  dir=$(dirname "$manifest")
+  jq -r '.dependencies // {} | keys[]' "$manifest" | while IFS= read -r dep; do
+    if ! git grep -qF -e "'$dep'" -e "\"$dep\"" -e "'$dep/" -e "\"$dep/" -- "$dir" \
+      ':!*package.json' ':!*package-lock.json' ':!*pnpm-lock.yaml' ':!*yarn.lock' ':!*bun.lock' ':!*.md'; then
+      echo "$manifest: $dep"
+    fi
+  done
 done
 ```
 
@@ -216,7 +250,7 @@ done
 ```bash
 # Parse requirements.txt or pyproject.toml for declared packages
 # Search for imports matching package names (handle name mapping: e.g., Pillow -> PIL)
-git grep -nP "^import |^from " -- '*.py'
+git grep -nP "^\s*(import|from) " -- '*.py'
 ```
 
 **Severity:** `minor` for unused production dependencies. `info` for unused dev dependencies.
@@ -228,30 +262,26 @@ Flag dependencies pinned to very old major versions when significantly newer ver
 #### npm Ecosystem
 
 ```bash
-# Run npm outdated to get current vs latest versions
+# Current vs latest versions. pnpm: pnpm outdated -r --format json; bun: bun outdated
 npm outdated --json 2>/dev/null
 ```
 
-Parse the output. Flag if:
-- The installed major version is **2+ majors behind** the latest (e.g., installed v3.x, latest v6.x)
-- The package has published security advisories for the installed major
-
 #### Python Ecosystem
 
-```bash
-# Check for outdated packages
-pip list --outdated --format json 2>/dev/null
-```
+Compare the version in `uv.lock`, `poetry.lock` or `requirements.txt` with the latest version from the PyPI query in Step 2. In a uv project, `uv tree --outdated --depth 1` prints both. Do not use `pip list --outdated`: it lists this machine's packages, not the project's.
 
-#### Go Ecosystem
+#### Go, Rust and Dart Ecosystems
 
 ```bash
-# Check for available updates
+# Check for available updates (run each in the folder with its manifest)
 go list -m -u all 2>/dev/null
+cargo update --dry-run --verbose 2>&1 | grep 'available:'
+dart pub outdated --json 2>/dev/null
 ```
+
+Flag if the installed major version is **2+ majors behind** the latest (e.g., installed v3.x, latest v6.x). Skip a package that already has a CVE finding from Step 1: its fix is the same upgrade.
 
 **Severity mapping:**
-- 3+ major versions behind with known CVEs in installed range → `critical`
 - 3+ major versions behind → `major`
 - 2 major versions behind → `minor`
 - 1 major version behind → `info`
@@ -262,13 +292,14 @@ For each detected issue, create a finding object:
 
 ```json
 {
+  "rule_id": "DEP-002",
   "dimension": "dependencies",
-  "severity": "critical",
-  "title": "CVE-2023-44270: postcss ReDoS vulnerability",
-  "description": "postcss 8.4.20 is affected by CVE-2023-44270, a Regular Expression Denial of Service (ReDoS) vulnerability in the parsing of CSS values. An attacker can craft a malicious CSS input that causes catastrophic backtracking, hanging the process. The fix is available in postcss >= 8.4.31.",
+  "severity": "major",
+  "title": "CVE-2021-23337: command injection in lodash template",
+  "description": "lodash 4.17.15 is affected by CVE-2021-23337 (CVSS 7.2). Untrusted input that reaches the options of _.template can run code on the server. Fixed in 4.17.21.",
   "file": "package.json",
   "line": null,
-  "snippet": "\"postcss\": \"^8.4.20\"",
+  "snippet": "\"lodash\": \"4.17.15\"",
   "fix_prompt": "...",
   "confidence": "deterministic"
 }
@@ -290,24 +321,32 @@ Write `.healthcheck/reports/dependencies.json`:
 ```json
 {
   "key": "dependencies",
-  "score": 68,
+  "score": 93,
   "weight": 1.3,
-  "skill_version": "1.0.1",
-  "notes": "Scanned package.json with 42 dependencies and requirements.txt with 18 packages. Found 2 known CVEs (1 critical, 1 major), 3 unmaintained packages, 1 duplicate dependency group, and 4 severely outdated packages. Critical: postcss ReDoS vulnerability (CVE-2023-44270) requires immediate update.",
+  "skill_version": "1.1.0",
+  "notes": "Scanned package.json with 42 dependencies and requirements.txt with 18 packages. Found 1 known CVE (major), 1 deprecated package with security impact (major), 1 package 3 majors behind (major), 2 unmaintained packages (minor) and 1 duplicate dependency group (minor). lodash (CVE-2021-23337) needs an update first. grype did not run.",
   "applicable": true,
   "metrics": {
     "ecosystems_scanned": ["npm", "pip"],
-    "total_dependencies": 60,
-    "direct_dependencies": 42,
-    "cve_critical": 1,
+    "total_dependencies": 812,
+    "direct_dependencies": 60,
+    "cve_critical": 0,
     "cve_major": 1,
     "cve_minor": 0,
     "unmaintained_count": 3,
     "duplicate_groups": 1,
     "unused_count": 0,
-    "outdated_major_count": 4,
-    "toolchain_sources": ["npm_audit.json", "osv_scanner.json"]
+    "outdated_major_count": 1,
+    "suppressed_count": 0,
+    "toolchain_sources": ["npm_audit.json", "osv-scanner.json"]
   },
+  "checks": [
+    { "name": "Known vulnerabilities", "status": "failed", "count": 1, "tool": "osv-scanner", "description": "812 resolved packages checked" },
+    { "name": "Unmaintained packages", "status": "failed", "count": 3, "description": "1 deprecated with security impact, 2 without releases" },
+    { "name": "Duplicate packages", "status": "failed", "count": 1, "description": "moment and dayjs" },
+    { "name": "Unused packages", "status": "passed", "count": 0, "description": "Every production dependency is imported" },
+    { "name": "Outdated majors", "status": "failed", "count": 1, "description": "1 package 3 majors behind" }
+  ],
   "findings": [ ... ]
 }
 ```
@@ -318,11 +357,11 @@ Write `.healthcheck/reports/dependencies.json`:
 
 ## Constraints
 
-- **Toolchain-first.** Always prefer toolchain output over re-running tools. If `.healthcheck/toolchain/npm_audit.json` exists, do not run `npm audit` again.
+- **Toolchain-first.** Always prefer toolchain output over re-running tools. If `.healthcheck/toolchain/npm_audit.json` exists, do not run the audit again.
 - **Determinism for toolchain findings.** Findings sourced from toolchain files MUST have `"confidence": "deterministic"`.
 - **Heuristic for manifest analysis.** Findings from curated lists, outdated detection, and unused detection MUST have `"confidence": "heuristic"`.
-- **Deduplicate across tools.** If npm_audit and osv_scanner both report the same CVE for the same package, emit only one finding.
-- **Network calls are optional.** The skill MUST produce useful output even without network access. Curated lists and manifest analysis work offline. `npm outdated`, `npm view`, and `pip list --outdated` are best-effort.
+- **Deduplicate across tools.** If npm_audit and osv-scanner both report the same CVE for the same package, emit only one finding.
+- **Network calls are optional.** The skill MUST produce useful output even without network access. Curated lists and manifest analysis work offline. `npm outdated`, `npm view` and the registry queries are best-effort.
 - **Do not modify manifests.** This skill is read-only. All changes are described in fix_prompts for the user to apply.
 - **Respect lockfiles.** Use lockfile versions (not manifest range specifiers) as the "installed version" for vulnerability matching.
 - **All findings must include a fix_prompt.** Every finding must have a self-contained fix_prompt following the template in `shared/fix_prompt_template.md`.
@@ -332,48 +371,46 @@ Write `.healthcheck/reports/dependencies.json`:
 ### Example 1: Known CVE
 
 ```
-# Fix: CVE-2023-44270 — postcss ReDoS vulnerability
+# Fix: CVE-2021-23337 — command injection in lodash
 
 ## Context
-The project depends on postcss 8.4.20, which is affected by CVE-2023-44270 (CVSS 7.5). This is a Regular Expression Denial of Service vulnerability in CSS value parsing. A malicious CSS input can hang the Node.js process.
+The project depends on lodash 4.17.15, which is affected by CVE-2021-23337 (CVSS 7.2). Untrusted input that reaches the options of `_.template` can run code on the server.
 
 ## Location
 - File: package.json
 - Line: N/A
-- Dimension: dependencies / critical
+- Dimension: dependencies / major
 
 ## Current behavior
 ```json
-"postcss": "^8.4.20"
+"lodash": "4.17.15"
 ```
-The lockfile resolves to postcss 8.4.20, which contains the vulnerable regex pattern.
+The lockfile resolves to lodash 4.17.15, which contains the vulnerable `template` function.
 
 ## Required change
-1. Update postcss to >= 8.4.31 (the patched version):
+1. Update lodash to 4.17.21 or later:
    ```bash
-   npm install postcss@^8.4.31
+   npm install lodash@^4.17.21
    ```
-2. If postcss is a transitive dependency (pulled in by another package), check which parent depends on it:
+2. If lodash is a transitive dependency (pulled in by another package), check which parent depends on it:
    ```bash
-   npm ls postcss
+   npm ls lodash
    ```
-   If the parent pins an old version, update the parent package or add a resolution/override:
+   If the parent pins an old version, update the parent package or add an override to package.json:
    ```json
-   // package.json
    "overrides": {
-     "postcss": "^8.4.31"
+     "lodash": "^4.17.21"
    }
    ```
 
 ## Constraints
-- Run the full test suite after updating to catch any breaking changes in postcss 8.4.31
-- If postcss is a transitive dependency, prefer updating the parent package over using overrides
-- Verify that PostCSS plugins are compatible with the new version
+- If lodash is a transitive dependency, prefer updating the parent package over using overrides
+- Use the package manager that owns the lockfile (npm, pnpm, yarn or bun)
 
 ## Verification
-- Run: `npm audit` — should no longer report CVE-2023-44270
-- Run: `npm test` — all tests should pass
-- Run: `npm ls postcss` — should show version >= 8.4.31
+- Run: `npm audit` — should no longer report CVE-2021-23337
+- Run the project's test command — all tests should pass
+- Run: `npm ls lodash` — should show version >= 4.17.21
 ```
 
 ### Example 2: Unmaintained Package
@@ -382,7 +419,7 @@ The lockfile resolves to postcss 8.4.20, which contains the vulnerable regex pat
 # Fix: Unmaintained dependency — request package (deprecated since 2020)
 
 ## Context
-The project depends on the `request` npm package, which was officially deprecated in February 2020. It no longer receives security patches or bug fixes. Several CVEs have been reported since deprecation with no fixes forthcoming.
+The project depends on the `request` npm package, which was officially deprecated in February 2020. It no longer receives security patches or bug fixes.
 
 ## Location
 - File: package.json
@@ -393,17 +430,16 @@ The project depends on the `request` npm package, which was officially deprecate
 ```json
 "request": "^2.88.2"
 ```
-The `request` package is used for HTTP requests but has been deprecated for over 4 years.
+The `request` package is used for HTTP requests but has been deprecated since 2020.
 
 ## Required change
 1. Identify all files that import `request`:
    ```bash
-   grep -rn "require('request')\|from 'request'" src/ lib/
+   git grep -nE "require\(['\"]request['\"]\)|from ['\"]request['\"]"
    ```
-2. Replace with a maintained alternative. Recommended: `node-fetch` (lightweight) or `axios` (feature-rich):
+2. Replace it with the `fetch` that is built into Node.js. No new package is needed:
    ```bash
    npm uninstall request
-   npm install node-fetch
    ```
 3. Update each call site. Common patterns:
    ```javascript
@@ -411,22 +447,22 @@ The `request` package is used for HTTP requests but has been deprecated for over
    const request = require('request');
    request.get('https://api.example.com/data', (err, res, body) => { ... });
 
-   // After (node-fetch)
-   const fetch = require('node-fetch');
+   // After (built-in fetch)
    const res = await fetch('https://api.example.com/data');
-   const body = await res.json();
+   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+   const body = await res.text();
    ```
-4. Note: `request` uses callbacks; `node-fetch` uses Promises. If the codebase uses request's callback style extensively, consider `got` which supports both streams and promises.
+4. Note: `request` uses callbacks and `fetch` uses Promises, so each caller must await the result. `fetch` does not reject on a 4xx or 5xx status.
 
 ## Constraints
 - Ensure the replacement handles all HTTP methods used (GET, POST, PUT, DELETE)
 - Preserve any custom headers, auth, proxy, or timeout configuration
-- If `request` is used with `.pipe()` for streaming, ensure the replacement supports streams
+- If `request` is used with `.pipe()` for streaming, read the stream from `res.body`
 - Run the full test suite after migration
 
 ## Verification
-- Run: `npm test` — all tests should pass
-- Run: `grep -rn "require('request')" src/ lib/` — should return no results
+- Run the project's test command — all tests should pass
+- Run: `git grep -n "require('request')"` — should return no results
 - Run: `npm ls request` — should show request is no longer in the dependency tree
 ```
 
@@ -447,12 +483,12 @@ The `slug` package is declared in `dependencies` in package.json but is never im
 ```json
 "slug": "^8.2.2"
 ```
-No file in `src/`, `lib/`, or `app/` imports or requires `slug`.
+No tracked file imports or requires `slug`.
 
 ## Required change
 1. Verify the package is truly unused (it may be used in a way not caught by import scanning):
    ```bash
-   grep -rn "slug" src/ lib/ app/ --include="*.ts" --include="*.js" --include="*.tsx" --include="*.jsx"
+   git grep -nw "slug" -- ':!*package.json' ':!*package-lock.json'
    ```
    Also check if it is referenced in any config file, script, or as a CLI tool.
 2. If confirmed unused, remove it:
@@ -467,6 +503,6 @@ No file in `src/`, `lib/`, or `app/` imports or requires `slug`.
 
 ## Verification
 - Run: `npm install` — should succeed without errors
-- Run: `npm test` — all tests should pass
+- Run the project's test command — all tests should pass
 - Run: `npm ls slug` — should show the package is no longer installed
 ```

@@ -44,10 +44,14 @@ Ask, in order, "what would make this NOT a real finding?" and check each:
 
 - Is it in a **test file, fixture, example, mock, or seed script**? → not production; drop
   unless the dimension's test-file rule says otherwise.
-- Is it **inside a comment or a docstring**? → not executable; drop.
-- Is it **dead code** (unexported, unreferenced, behind an unreachable flag, a branch a
-  constant makes impossible)? → drop. Code that cannot run cannot have a bug. If the dead code
-  is itself a problem, that is a `tenet-debt` finding, not this dimension's.
+- Is it **inside a comment or a docstring**? → not executable; drop. (Exception: `tenet-debt` reports
+  TODO markers and commented-out code.)
+- Is it **dead code** (referenced nowhere, unless it is a library's public API, behind an
+  unreachable flag, a branch a constant makes impossible)? → drop, unless you are running
+  `tenet-debt`, which owns dead code. Code that cannot run cannot have a bug. If the dead code
+  is itself a problem, that is a `tenet-debt` finding, not this dimension's. An exported handler
+  counts as reachable even if you cannot find where it is registered: many frameworks register
+  by file name.
 - Can the bad input **actually arrive here**? Is there an upstream validator, schema, type
   constraint, or DB constraint that already rejects it? → drop.
 - Does a **framework or library guarantee** already neutralize it? (An ORM query builder
@@ -65,8 +69,7 @@ and note the reason in the worklog so you do not re-derive it.
 in the report is real; the tier tells the reader what kind of evidence backs it.
 
 - Toolchain-confirmed (semgrep, gitleaks, tflint, eslint) → `deterministic`.
-- You read the code and traced controllability end to end → `native` (or `tree_sitter` if
-  via AST query).
+- You read the code and traced controllability end to end → `native`.
 - The offending line is itself the defect and needs no data-flow trace (a hardcoded secret, an
   empty catch, an unpinned action) but was found by grep in a language without native support
   → `heuristic`.
@@ -112,3 +115,10 @@ reviewer can confirm it without re-doing the work:
 Not:
 
 > "Possible path traversal in file handler."
+
+## Fields every finding needs
+
+`dimension` (the report's `key`), `rule_id`, `severity`, `title`, `description`, `file`, `line`, `snippet`,
+`confidence` and `fix_prompt`, as defined in `shared/schema.json`. Examples in the skill files are
+shortened with `...`; a real finding has all of them. Use `null` for `file` and `line` when no place in
+the code applies. Create `.healthcheck/reports/` if it does not exist.

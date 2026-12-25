@@ -1,0 +1,164 @@
+[
+  {
+    "id": "debt-markers-in-comments",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "KLUDGE|WORKAROUND",
+    "block": true,
+    "files": {
+      "src/a.ts": ["// TODO: retry", "const todo = load() // current item", "input.placeholder = 'xxx-xxx'", "save() // fixme: race", "const url = 'https://example.com/TODO'", "// the todo list view"],
+      "src/b.tsx": "{/* HACK around Safari */}",
+      "api/c.py": ["total = 1  # XXX wrong for refunds", "color = '#XXXXXX'"],
+      "db/q.sql": "-- FIXME: missing index",
+      "web/d.svelte": "<!-- TODO: empty state -->",
+      "README.md": "<!-- TODO: docs -->",
+      "vendor/lib.js": "// TODO: upstream"
+    },
+    "expect": ["0 src/a.ts:1:// TODO: retry", "src/a.ts:4", "src/b.tsx:1", "api/c.py:1", "db/q.sql:1", "web/d.svelte:1"],
+    "reject": ["src/a.ts:2", "src/a.ts:3", "src/a.ts:5", "src/a.ts:6", "api/c.py:2", "README.md", "vendor/"]
+  },
+  {
+    "id": "debt-commented-code",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "function flush()",
+    "block": true,
+    "files": {
+      "src/refund.ts": ["const a = 1;", "// async function refund(id) {", "//   const order = await getOrder(id);", "//   if (!order.paid) {", "//     return null;", "", "//   }", "// }", "const b = 2;"],
+      "src/block.js": ["/*", "const x = load();", "x.save();", "if (x.ok) {", "  done();", "}", "*/"],
+      "api/cart.py": ["# def total(items):", "#     result = 0", "#     for item in items:", "#         result += item.price", "#     return result"],
+      "App/Cart.swift": ["//    let cart = Cart()", "//    cart.add(item)", "//    cart.save()", "//    guard cart.isValid else { return }", "//    show(cart)"],
+      "src/doc.ts": ["/**", " * const cart = new Cart();", " * cart.add(item);", " * cart.save();", " * cart.close();", " * done();", " */", "export const c = 1;"],
+      "src/prose.ts": ["// The cart keeps prices in cents, so every total is an integer.", "// Rounding happens once, when the invoice is written.", "// If the currency has no minor unit the value is stored as is.", "// See the billing notes for the full list.", "// Refunds follow the same rule."],
+      "src/short.ts": ["// const a = 1;", "// const b = 2;"]
+    },
+    "expect": ["src/refund.ts:2 6 lines", "src/block.js:1", "api/cart.py:1 5 lines", "App/Cart.swift:1 5 lines"],
+    "reject": ["src/doc.ts", "src/prose.ts", "src/short.ts"]
+  },
+  {
+    "id": "debt-deprecated-js",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "\\bnew Buffer\\(",
+    "files": {
+      "src/a.mjs": ["const b = new Buffer(8)", "import sys from 'node:sys'", "import { act } from 'react-dom/test-utils'"],
+      "web/a.tsx": ["ReactDOM.render(<App />, root)", "createRoot(root).render(<App />)"],
+      "src/b.ts": ["const b = Buffer.from('x')", "export function sum() { return arguments.length }", "shortUrl.parser(x)"]
+    },
+    "expect": ["src/a.mjs:1", "src/a.mjs:2", "src/a.mjs:3", "web/a.tsx:1"],
+    "reject": ["web/a.tsx:2", "src/b.ts"]
+  },
+  {
+    "id": "debt-deprecated-swift",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "\\bNavigationView\\b",
+    "files": {
+      "App/A.swift": ["NavigationView {", ".foregroundColor(.red)", ".onChange(of: name, perform: save)", "UIApplication.shared.windows.first"],
+      "App/B.swift": ["NavigationStack {", ".foregroundStyle(.red)", ".onChange(of: name) { save() }", "view.layer.cornerRadius = 8"]
+    },
+    "expect": ["App/A.swift:1", "App/A.swift:2", "App/A.swift:3", "App/A.swift:4"],
+    "reject": ["App/B.swift"]
+  },
+  {
+    "id": "debt-deprecated-dart",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "\\.withOpacity\\(",
+    "files": { "lib/a.dart": ["color.withOpacity(0.5)", "color.withValues(alpha: 0.5)", "WillPopScope(", "PopScope("] },
+    "expect": ["lib/a.dart:1", "lib/a.dart:3"],
+    "reject": ["lib/a.dart:2", "lib/a.dart:4"]
+  },
+  {
+    "id": "debt-deprecated-python",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "imp|distutils",
+    "files": { "api/a.py": ["import cgi", "from distutils.util import strtobool", "now = datetime.utcnow()", "import importlib", "from typing import Optional", "import important"] },
+    "expect": ["api/a.py:1", "api/a.py:2", "api/a.py:3"],
+    "reject": ["api/a.py:4", "api/a.py:5", "api/a.py:6"]
+  },
+  {
+    "id": "debt-deprecated-go-java",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "io/ioutil",
+    "files": { "main.go": ["import \"io/ioutil\"", "import \"io\""], "A.java": ["Integer a = new Integer(1);", "StringBuffer b = new StringBuffer();"] },
+    "expect": ["main.go:1", "A.java:1"],
+    "reject": ["main.go:2", "A.java:2"]
+  },
+  {
+    "id": "debt-stubs",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "UnimplementedError",
+    "files": {
+      "src/a.ts": ["throw new Error('Not implemented yet')", "throw new NotFoundError(`export is unimplemented`)", "throw new Error('Order not found')", "throw new Error('Unsupported format')"],
+      "App/A.swift": ["fatalError(\"TODO\")", "fatalError(\"init(coder:) has not been implemented\")"],
+      "core/a.rs": ["todo!(\"wire up\")", "// todo later"],
+      "mobile/A.kt": ["    TODO(\"export\")", "// TODO(sam): rename"],
+      "lib/a.dart": "throw UnimplementedError('sync');",
+      "api/a.py": ["    raise NotImplementedError", "    pass  # stub"],
+      "src/a.test.ts": "throw new Error('not implemented')",
+      "tests/fake.py": "raise NotImplementedError"
+    },
+    "expect": ["src/a.ts:1", "src/a.ts:2", "App/A.swift:1", "core/a.rs:1", "mobile/A.kt:1", "lib/a.dart:1", "api/a.py:1", "api/a.py:2"],
+    "reject": ["src/a.ts:3", "src/a.ts:4", "App/A.swift:2", "core/a.rs:2", "mobile/A.kt:2", "a.test.ts", "tests/fake.py"]
+  },
+  {
+    "id": "debt-flags",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "USE_NEW|EXPERIMENT",
+    "files": {
+      "src/a.ts": ["if (process.env.FEATURE_NEW_CHECKOUT) {", "if (c.env.ENABLE_NEW_FLOW === '1') {", "if (flags.isEnabled('new-cart')) {", "const isEnabled = form.valid", "const BUFF_SIZE = 1"],
+      "web/a.svelte": "{#if import.meta.env.VITE_FEATURE_X}",
+      "wrangler.jsonc": "\"vars\": { \"FF_SEARCH\": \"on\" }"
+    },
+    "expect": ["src/a.ts:1", "src/a.ts:2", "src/a.ts:3", "web/a.svelte:1", "wrangler.jsonc:1"],
+    "reject": ["src/a.ts:4", "src/a.ts:5"]
+  },
+  {
+    "id": "debt-flag-age",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "git log --reverse -S\"$flag\"",
+    "block": true,
+    "files": { "src/a.ts": "if (env.FEATURE_NEW_CHECKOUT) {" },
+    "expect": ["0\n"]
+  },
+  {
+    "id": "debt-dead-code-tool",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "'*.periphery.yml'",
+    "block": true,
+    "files": { "package.json": "{\"devDependencies\": {\"knip\": \"5\"}}", ".periphery.yml": "x", "api/pyproject.toml": "[tool.vulture]", "web/package.json": "{\"name\": \"knipper\"}" },
+    "expect": ["package.json", ".periphery.yml", "api/pyproject.toml"],
+    "reject": ["web/package.json"]
+  },
+  {
+    "id": "debt-unused-names",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "sort | uniq -u)",
+    "block": true,
+    "files": {
+      "src/cart.ts": ["export function usedTotal() {}", "export const orphanTotal = 1", "export async function onlyTested() {}", "function localHelper() {}"],
+      "src/app.ts": "import { usedTotal } from './cart'",
+      "src/cart.test.ts": "onlyTested()",
+      "App/Cart.swift": ["final class UsedCart {}", "    private func orphanMethod() {}", "let c = UsedCart()"],
+      "api/cart.py": ["def orphan_total():", "def used_total():", "used_total()", "def __repr__(self):"],
+      "main.go": "func (c *Cart) OrphanSum() int {",
+      "lib/cart.dart": "class OrphanWidget extends StatelessWidget {"
+    },
+    "expect": ["orphanTotal\n", "onlyTested\n", "orphanMethod\n", "orphan_total\n", "OrphanSum\n", "OrphanWidget\n"],
+    "reject": ["usedTotal", "UsedCart", "used_total", "__repr__"]
+  },
+  {
+    "id": "debt-unused-files",
+    "file": "skills/tenet-debt/SKILL.md",
+    "contains": "awk -F/ 'NR == FNR",
+    "block": true,
+    "files": {
+      "src/index.ts": ["import './cart-total'", "import x from './price.js'", "import { y } from '@/user.service'"],
+      "src/cart-total.ts": "x", "src/price.ts": "x", "src/user.service.ts": "x",
+      "src/old-banner.svelte": "x",
+      "api/main.py": "from app.services.billing import charge",
+      "app/services/billing.py": "x", "app/services/legacy_sync.py": "x",
+      "scripts/deploy.sh": "x", "scripts/backfill-2023.sh": "x",
+      "package.json": "{\"main\": \"src/index.ts\", \"scripts\": {\"deploy\": \"sh scripts/deploy.sh\", \"api\": \"python api/main.py\"}}",
+      "src/only-tested.ts": "x", "src/only-tested.test.ts": "import './only-tested'"
+    },
+    "expect": ["src/old-banner.svelte", "app/services/legacy_sync.py", "scripts/backfill-2023.sh", "src/only-tested.ts"],
+    "reject": ["cart-total", "price.ts", "user.service", "billing.py", "deploy.sh", "src/index.ts", "api/main.py"]
+  }
+]

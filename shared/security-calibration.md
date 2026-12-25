@@ -1,6 +1,5 @@
 # Security Calibration — flag / do-NOT-flag pairs
 
-Junior-class models calibrate far better from contrastive examples than from prose rules.
 For each vulnerability class, this file pairs a **real finding** with a **safe look-alike**
 that must NOT be flagged. When a candidate matches a "do NOT flag" pattern, drop it (do not
 even emit `info`) — it is a detector false positive, not an accepted risk.
@@ -37,6 +36,7 @@ server-controlled constant/enum/identifier that is not user input.
 ```tsx
 <div dangerouslySetInnerHTML={{ __html: comment.body }} />
 element.innerHTML = userInput
+element.innerHTML = marked.parse(userMarkdown)     // marked does not sanitize
 ```
 
 🚫 **Do NOT flag** — sanitized, or not user-controlled:
@@ -44,7 +44,6 @@ element.innerHTML = userInput
 <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(comment.body) }} />
 <div>{comment.body}</div>                          // JSX text is auto-escaped
 element.innerHTML = "<b>Loading…</b>"              // static literal, no user input
-element.innerHTML = marked(md)  /* only safe if marked is configured with sanitize */
 ```
 
 ---
@@ -73,7 +72,7 @@ is `Math.random()` a finding.
 crypto.createHash('md5').update(password).digest('hex')
 ```
 
-🚫 **Do NOT flag** — fast hash for a non-security checksum/cache key/etag (emit `info` at most):
+🚫 **Do NOT flag** — fast hash for a non-security checksum/cache key/etag:
 ```ts
 crypto.createHash('sha1').update(fileBuffer).digest('hex')  // content-addressing / cache key
 ```
@@ -157,11 +156,44 @@ const r = await fetch(`${process.env.API_BASE}/status`)   // server-controlled b
 ```ts
 if (providedToken === storedResetToken) { ... }
 if (hmac === signatureFromHeader) { ... }
+if (c.req.header('x-api-key') !== c.env.API_KEY) return c.text('no', 401)
 ```
 
 🚫 **Do NOT flag** — constant-time comparison:
 ```ts
 crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
+crypto.subtle.timingSafeEqual(a, b)                // Workers
+if (token === null) return unauthorized()          // presence check, reveals nothing
+```
+
+---
+
+## CORS
+
+✅ **Flag** — every origin accepted, with credentials:
+```ts
+app.use(cors({ origin: true, credentials: true }))
+app.use('*', cors({ origin: (o) => o, credentials: true }))
+```
+
+🚫 **Do NOT flag** — fixed allowlist, or a public API that sends no credentials:
+```ts
+app.use(cors({ origin: ['https://app.example.com'], credentials: true }))
+app.use('/public/*', cors())                       // public read-only data
+```
+
+---
+
+## Backend rules
+
+✅ **Flag** — signed-in is not the same as authorized:
+```
+match /users/{uid} { allow read, write: if request.auth != null; }
+```
+
+🚫 **Do NOT flag** — compared with the path:
+```
+match /users/{uid} { allow read, write: if request.auth.uid == uid; }
 ```
 
 ---
@@ -213,15 +245,16 @@ renameatx_np(parent, leaf, trashFd, leaf, UInt32(RENAME_EXCL))
 ```
 Also do NOT flag `FileManager.removeItem`/`moveItem` on user paths in the app process (runs as
 the user, no boundary), unless the path comes from outside the app (an HTTP request, URL
-scheme, XPC message). Then the web page or other app is the boundary, so flag it under the
-matching rule.
+scheme, XPC message). Then the web page or other app is the boundary, so report it once, under the
+rule for that boundary: `SEC-MACOS-003` for a localhost server, `SEC-MACOS-004` for a URL scheme,
+`SEC-MACOS-001` or `-002` for XPC.
 
 ✅ **Flag** — loopback server with destructive endpoints and no `Host` allowlist (DNS
 rebinding), or `NWListener(using: .tcp, on: port)` with no `requiredLocalEndpoint` (binds every
 interface).
 
-🚫 **Do NOT flag above `info`** — loopback-bound server that validates `Host` against
-`127.0.0.1`/`::1`/`localhost` but has no bearer token. Any native process as the user already
+🚫 **Do NOT flag** — loopback-bound server that validates `Host` against
+`127.0.0.1`/`::1`/`localhost`, and `Origin` on state-changing endpoints, but has no bearer token. Any native process as the user already
 has the user's privileges.
 
 ✅ **Flag** — root process running a tool it found on a user-writable path:
@@ -245,5 +278,5 @@ boundary.
 ✅ **Still flag** the private counterparts: `sk_live_…`, Supabase `service_role` key, Firebase
 Admin SDK service-account JSON / private key, any `*_SECRET`, `*_PRIVATE_KEY`.
 
-When unsure whether a public-looking key is truly publishable, emit `minor` with a note to
-confirm, not `critical`.
+When unsure whether a key is publishable, look up its prefix in the provider's documentation. Report
+it if the documentation says it is secret, and drop it otherwise.

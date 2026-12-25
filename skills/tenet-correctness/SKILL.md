@@ -65,14 +65,15 @@ have something to report). These protocols guard both:
 - **`shared/verification.md`** — every bug must be traced to a concrete failing input and
   survive a refutation pass before it ships (Step 5). Candidates from the invariant pass
   (Step 3b), the variant sweep (Step 5b) and the previous run's report get no shortcut.
+- **`shared/suppressions.md`** — honor both mechanisms; set `suppressed` and `suppressed_reason`.
+- **`shared/ownership.md`** — leave out what another dimension reports.
 
 ## Language Support Matrix
 
 ```yaml
 support:
-  native: [typescript, javascript, python]
-  tree_sitter: [go, rust, java, ruby, swift, kotlin, dart]
-  heuristic: [php, csharp, cpp, c]
+  native: [typescript, javascript, python, swift]
+  heuristic: [go, rust, java, ruby, kotlin, dart, php, csharp, cpp, c]
   skip: [markdown, css, json, yaml]
   note: "This skill reads code in any language. Native means idiom-aware tracing (async/await, Promises, nil handling); others are read carefully but with less idiom awareness."
 ```
@@ -81,9 +82,9 @@ support:
 
 | File | Used For |
 |------|----------|
-| `.healthcheck/toolchain/language-census.json` | Scope + language mix (required) |
-| `.healthcheck/toolchain/semgrep.json` | Import correctness-adjacent rules (e.g. `==` vs `is`, unreachable code) if present; set `confidence: deterministic` |
-| `.healthcheck/toolchain/eslint.json` | Import `no-unsafe-optional-chaining`, `no-fallthrough`, `no-self-compare`, `require-await`, `no-constant-condition`, etc. |
+| `.healthcheck/toolchain/language-census.json` | Scope + language mix. If it is missing, count file extensions with `git ls-files` |
+| `.healthcheck/toolchain/semgrep.json` | Findings with `category: "correctness"` (e.g. `==` vs `is`); set `confidence: deterministic` |
+| `.healthcheck/toolchain/eslint.json` | Import `no-unsafe-optional-chaining`, `no-fallthrough`, `no-self-compare`, `no-constant-condition`, etc. |
 
 This dimension is primarily **read-based** — the toolchain is a supplement, not the driver.
 
@@ -103,12 +104,14 @@ review set from the union of:
    entitlements, money/quantity math, data mutation (writes/deletes/migrations), sync and merge,
    access control, and permission checks. Find them:
    ```bash
-   git grep -ciE "password|login|session|token|auth|permission|role|charge|payment|invoice|price|refund|balance|checkout|order|transfer|purchase|entitlement|subscription|receipt|credit|quota|migrat" \
+   git grep -ciE "password|login|session|token|auth|permission|role|charge|payment|invoice|price|refund|balance|checkout|order|transfer|purchase|entitlement|subscription|receipt|credit|quota|wallet|stock|inventory|quantity|shipping|migrat" \
      -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' '*.py' '*.go' '*.rs' '*.java' '*.kt' '*.swift' '*.dart' '*.rb' '*.php' '*.cs' \
-     ':!*.test.*' ':!*.spec.*' ':!*_test.*' ':!**/__tests__/**' ':!**/test/**' ':!**/tests/**' \
+     ':!*.test.*' ':!*.spec.*' ':!*_test.*' ':(exclude,glob)**/__tests__/**' \
+     ':(exclude,glob)**/test/**' ':(exclude,glob)**/tests/**' ':!*Tests/*' \
      | sort -t: -k2 -rn | head -40
    ```
-   Output is `file:hits`, densest first. These are substring matches (`order` also hits
+   Output is `file:hits`, densest first. It matches file contents only, so also read the names in
+   `git ls-files`. These are substring matches (`order` also hits
    `border`), so a file with one or two hits is usually noise; the top of the list is the signal.
    The keyword list is a starting point, not the definition: add the repo's own domain words
    (the nouns in its README and schema, plus `sync`/`merge` logic where the app has it) before
@@ -117,11 +120,12 @@ review set from the union of:
    ```bash
    git log --since="6 months ago" --name-only --pretty=format: 2>/dev/null \
      | grep -E '\.(ts|tsx|js|jsx|mjs|svelte|vue|py|go|rs|java|kt|swift|dart|rb|php|cs)$' \
-     | grep -vE '(\.test\.|\.spec\.|_test\.|/__tests__/|/tests?/)' \
+     | grep -vE '(\.test\.|\.spec\.|_test\.|(^|/)(__tests__|tests?)/|Tests/)' \
      | sort | uniq -c | sort -rn | head -30
    ```
+   If every count is the same (a new or squashed repo), churn says nothing; skip this source.
 3. **Entry-point handlers** — from `shared/entry-points.md`, the functions that process external
-   input.
+   input. You need only the route, handler and file; the auth columns are for `tenet-security`.
 4. **Complex functions** — if `.healthcheck/reports/complexity.json` exists, its high-complexity
    functions (branchy code hides logic bugs).
 
@@ -134,7 +138,7 @@ them before they are overwritten:
 - `.healthcheck/state/correctness-coverage.json` — maps each file to the commit it was last
   reviewed at. A file is **covered** when it has not changed since that commit:
   ```bash
-  mkdir -p .healthcheck/tmp
+  mkdir -p .healthcheck/tmp .healthcheck/state .healthcheck/reports
   jq -r '.files | to_entries[] | "\(.value) \(.key)"' .healthcheck/state/correctness-coverage.json 2>/dev/null \
     | while read -r sha f; do
         if [ -f "$f" ] && git diff --quiet "$sha" -- "$f" 2>/dev/null; then echo "$f"; fi
@@ -155,7 +159,7 @@ For a unit that changed since its last review, also read its callers: a change t
 isolation can break an assumption a caller still holds (Step 4).
 
 Cap the set to a reviewable size (roughly 25–40 functions/files for a normal run; scale with
-repo size). **Record in `notes` exactly which files/paths were reviewed and which were not** —
+repo size). In a repo with fewer source files than that, skip the ranking and read them all. **Record in `notes` exactly which files/paths were reviewed and which were not** —
 a single run does not claim whole-repo coverage, so state the scope honestly. When tiers 1–4 are
 empty, every source file has been reviewed at its current content: say so in `notes`.
 
@@ -172,7 +176,8 @@ function's stated intent (name, doc, caller expectation)?
 
 **b. Boundary & off-by-one.** Empty collection, single element, max/last index, zero, negative,
 exactly-at-limit. Look for `<=` where `<` is meant (and vice versa), `length` vs `length - 1`,
-slice/substring bounds, pagination offsets, inclusive/exclusive range mismatches.
+slice/substring bounds, pagination offsets, inclusive/exclusive range mismatches. In Swift, `1...n`
+crashes when `n` is 0.
 
 **c. Inverted / wrong conditions.** `if (!user)` vs `if (user)`, `&&` where `||` is meant,
 negation errors, a guard that returns/throws on the *valid* case, De Morgan mistakes, an early
@@ -183,40 +188,59 @@ first block's variable (`a.x` used where `b.x` was meant)? Loop body referencing
 or the outer loop's variable. Same value assigned to two fields.
 
 **e. Async ordering & missing await.** A missing `await` so a Promise (not its value) is used,
-returned, or truthiness-checked. Work done *after* the response is sent. `await` inside a loop
-that should be parallel, or `Promise.all` where order matters. `forEach` with an async callback
-(fires and forgets). Return value read before the async write completes.
+returned, or truthiness-checked. Work done *after* the response is sent. `Promise.all` where order
+matters. `forEach` with an async callback (fires and forgets). Return value read before the async
+write completes. Responses that can arrive out of order, so the older one overwrites the newer:
+`useEffect(() => { load(id).then(setData) }, [id])` with no ignore flag or abort, or a SwiftUI
+`onChange` that starts a `Task` and never cancels the previous one. A floating promise
+whose result and timing nothing relies on belongs to `tenet-errors`.
 
 **f. Race conditions & TOCTOU.** Check-then-act on shared/persistent state (check balance →
 charge; check exists → create) with no transaction/lock/atomic op — two concurrent calls
-double-spend or double-create. Non-atomic read-modify-write on a counter.
+double-spend or double-create. A Swift actor is not a lock across an `await`: it runs other calls while
+one waits, so a balance checked before the `await` can be gone after it. Non-atomic read-modify-write
+on a counter. Per-request state kept in a
+module-level variable (`let user; app.use(async (c, next) => { user = c.get('user'); await next() })`):
+servers and Workers isolates serve many requests from one module, so one user reads another's value.
 
 **g. Null / undefined / optional paths.** A value that can be `null`/`undefined`/absent used
 without a guard; optional chaining that short-circuits to `undefined` then flows into math or a
-required arg; a default that masks a real missing value; `JSON.parse` of possibly-empty input.
+required arg; a default that masks a real missing value; `JSON.parse` of possibly-empty input. Data that an older
+version of the app stored: a new required field (a non-optional `Codable` property) makes the old file
+unreadable. An
+`undefined` filter in Drizzle or Prisma is dropped, not matched against nothing, so
+`db.delete(users).where(id ? eq(users.id, id) : undefined)` deletes every row.
 
 **h. Type coercion & comparison.** JS `==` surprises, `NaN` comparisons, `0`/`""`/`false`
 falsy-collision in a truthiness check that should be an explicit `=== undefined`, Python `is`
-vs `==`, integer division truncation, float money math (should be integer cents/decimal).
+vs `==`, integer division truncation, float money math (should be integer cents/decimal). Converting
+to an integer cuts off instead of rounding: `Int(19.99 * 100)` is 1998.
 
 **i. Error handling that changes the result.** A `catch` that returns a default the caller can't
-distinguish from success (see `tenet-errors`, but here focus on *correctness* impact: does
-swallowing produce a *wrong answer* silently?).
+distinguish from success, so the caller goes on to compute, show or store a *wrong answer* (a failed
+balance read becomes 0), or saves the default over good data (`(try? load()) ?? []`, append, save).
+This is `CORR-ERR-001`. Name the wrong answer in the finding. If the only defect is the hidden error,
+`tenet-errors` reports it.
 
 **j. State & mutation bugs.** Mutating a shared/default argument, mutating an array while
 iterating it, a cache never invalidated, a memoization key that misses an input, stale closure
-capturing an old value.
+capturing an old value. The opposite too: changing a copy of a struct (`var item = items[0]`) and never
+storing it back. State loaded at launch and not again when it changes, for example after sign-in.
 
-**k. Time, timezone, locale, money, units.** Naive date math across DST, mixing local and UTC,
-floating money, off-by-one in date ranges, locale-dependent parsing. A value crossing a boundary
+**k. Time, timezone, locale, units.** Naive date math across DST (adding 7 × 86,400 seconds for "same
+time next week"; a fixed number of seconds is right for elapsed time, such as an hour before), mixing
+local and UTC, off-by-one in date ranges, locale-dependent parsing. A value crossing a boundary
 in the wrong unit: cents passed where dollars are expected, seconds where milliseconds are, a
 0-based index where the callee counts from 1.
 
 **l. Partial failure and repeats.** Two writes that must move together with no transaction
-between them: if the second fails, what state is left, and does anything repair it? A handler
+between them: if the second fails, what state is left, and does anything repair it? Check that the
+driver supports the transaction: `db.transaction()` throws on Drizzle's `neon-http`, which has only
+`db.batch([...])`. A handler
 that can run twice for one event (client retry, double-submit, queue or webhook redelivery, a job
 retried after a crash halfway): does the second run repeat a side effect (a second charge, a
-second email, a counter incremented twice)?
+second email, a counter incremented twice)? StoreKit delivers a transaction again at every launch until
+the app calls `finish()`.
 
 ### Step 3b: Invariant Pass (money and state)
 
@@ -254,6 +278,11 @@ Per `shared/verification.md`, for every candidate:
 - Try to refute: is there an upstream guard, a validator, a type constraint, a DB constraint, or
   a framework guarantee that prevents the bad input from reaching this line? Is the path dead?
   Does a test assert this behavior on purpose? Any yes → drop.
+- When the schema or the server is not in the repo, go by what the types, docs and error handling state.
+  If they state nothing, it depends on what is unknown. A **protection** you cannot rule out (a unique
+  constraint, a payment service that ignores a repeated reference): keep the finding and say so in it. A
+  **trigger** you cannot show (a missing row, a response shape, duplicate data): drop the candidate and
+  put the question in `notes`.
 - Quote the offending line(s) into `snippet`.
 - For a `critical`, write the trace hop by hop in the worklog: each step from the entry point to
   the wrong outcome as `file:line`. A hop you cannot cite means the candidate is not confirmed.
@@ -263,6 +292,13 @@ Per `shared/verification.md`, for every candidate:
   Re-read the line: still wrong keeps it, fixed or gone drops it.
 
 Only bugs with a stated failing scenario that survive refutation ship, at any severity.
+
+**One finding per fix.** When several rules match the same lines (a race, a partial failure and a broken
+invariant in one checkout function), ask what repairs them. Bugs that one change removes are one
+finding, under the rule for the worst outcome; between a race and the invariant it breaks, use the race.
+Bugs with different causes are separate findings. The same mistake repeated in other places is one
+finding (Step 5b). A bug that appears only once another is fixed goes into that finding, and its fix
+prompt covers both.
 
 ### Step 5b: Variant Sweep
 
@@ -289,13 +325,13 @@ Severity mapping (all rows assume a confirmed bug; unconfirmed candidates were d
 
 | Impact | Severity |
 |---|---|
-| Silent data corruption, money/quantity error, auth/permission logic wrong, double-spend/double-write on a critical path | critical |
+| On a critical path: silent data corruption or loss, money/quantity error, a wrong auth or permission decision, double spend or double write | critical |
 | Incorrect result on a common/expected input path; crash on realistic input; race on shared state | major |
 | Wrong result only on a rare but reachable edge case, or in a non-critical path | minor |
 | (not used for bugs) A confirmed contract mismatch the current callers happen to tolerate, worth a conscious decision | info |
 
-Apply escalation from `shared/severity.md` (critical path, systemic across 5+ files). Then the
-standard formula:
+The table already allows for critical paths. From `shared/severity.md`, apply only the systemic
+escalation (same bug in 5+ files). Then the standard formula:
 
 ```
 score = 100 - (5 * critical + 2 * major + 0.5 * minor)
@@ -303,14 +339,14 @@ score = max(0, min(100, int(score + 0.5)))
 ```
 
 Apply suppressions (`shared/suppressions.md`). Write `.healthcheck/reports/correctness.json`, with
-`skill_version` set to `1.1.0`:
+`skill_version` set to `1.2.0`:
 
 ```json
 {
   "key": "correctness",
-  "score": 78,
+  "score": 91,
   "weight": 1.3,
-  "skill_version": "1.1.0",
+  "skill_version": "1.2.0",
   "applicable": true,
   "notes": "Reviewed 31 functions across auth (8), billing (6), order mutation (9), and top churn files (8). Did NOT review the admin UI or reporting modules. Found 1 critical double-charge race in checkout, 1 major off-by-one in pagination, and 4 minor null-path bugs. Checked 3 invariants on order status and balance across 14 write sites. 1 variant sweep found 2 more sites of the pagination bug. 2 findings carried forward from the previous run, 1 now fixed.",
   "metrics": {
@@ -327,7 +363,7 @@ Apply suppressions (`shared/suppressions.md`). Write `.healthcheck/reports/corre
     "source_files_covered": 58,
     "source_files_total": 212,
     "suppressed_count": 0,
-    "confidence_breakdown": { "native": 5, "heuristic": 1 }
+    "confidence_breakdown": { "native": 6 }
   },
   "checks": [
     { "name": "Critical-path trace (auth)", "status": "passed", "description": "Traced login/session flows; no logic error found" },
@@ -337,7 +373,9 @@ Apply suppressions (`shared/suppressions.md`). Write `.healthcheck/reports/corre
     { "name": "Invariant pass (order status, balance)", "status": "passed", "count": 0, "description": "14 write sites checked against 3 invariants" },
     { "name": "Variant sweep", "status": "failed", "count": 2, "description": "Pagination off-by-one repeated in 2 other list endpoints" }
   ],
-  "findings": [ ... ]
+  "findings": [
+    { "rule_id": "CORR-RACE-001", "severity": "critical", "title": "Concurrent checkout calls can charge a cart twice", "file": "src/orders/checkout.ts", "line": 20, "confidence": "native", ... }
+  ]
 }
 ```
 
@@ -360,9 +398,7 @@ Delete `.healthcheck/tmp/correctness-*` scratch files when done.
 | Tier | When Used |
 |------|-----------|
 | `deterministic` | Imported from semgrep/eslint correctness rule |
-| `native` | Traced the logic in a native-support language with a concrete failing input |
-| `tree_sitter` | AST-assisted read in a tree_sitter language |
-| `heuristic` | Traced with a concrete failing input in a heuristic-support language (less idiom awareness) |
+| `native` | Traced the logic with a concrete failing input, in any language |
 
 Confidence describes how the bug was found. It never means "not sure it is a bug"; those are dropped.
 
@@ -374,20 +410,23 @@ Confidence describes how the bug was found. It never means "not sure it is a bug
   can never run has no correctness bugs (dead code belongs to `tenet-debt`).
 - NEVER pad the report. Zero findings is a valid result; state what was reviewed in `notes` and
   mark the checks `passed`.
-- NEVER claim whole-repo coverage for a single run. Always list what was reviewed and what was not
-  in `notes`. Whole-repo coverage is claimed only when the coverage file shows every source file
-  reviewed at its current content.
+- ALWAYS list what was reviewed and what was not in `notes`. Claim whole-repo coverage only when the
+  coverage file shows every source file reviewed at its current content.
 - NEVER drop a previous run's finding without re-reading its line. Unfixed bugs carry forward.
 - NEVER report a variant-sweep hit or an invariant violation that has not been through Steps 4
   and 5 on its own. A matching pattern is a candidate.
 - NEVER re-report issues owned by other dimensions as correctness: pure error-handling gaps →
   `tenet-errors`; security-exploitable logic (IDOR, injection) → `tenet-security`; slow-but-correct
-  code → `tenet-performance`. This dimension is for code that produces the *wrong answer*. (If a
-  logic bug is *also* a security hole, the security skill owns it — cross-reference, don't double-count.)
+  code → `tenet-performance`. This dimension is for code that produces the *wrong answer*. An
+  ordinary logic bug inside auth or permission code (an inverted expiry check, a missing `await` on a
+  guard) is reported here.
 - NEVER flag intended behavior as a bug because it's unusual — read the callers and docs first.
 - ALWAYS read call sites before confirming (Step 4).
 - Group systemic bugs (same mistake in 5+ places) into one finding; escalate per severity.md.
-- Every finding MUST include a `fix_prompt` per `shared/fix_prompt_template.md`.
+- In `metrics`, `units_reviewed` counts functions, and `source_files_total` and `source_files_covered`
+  count source files without tests.
+- Every finding MUST include its `rule_id` from `rubric.md` and a `fix_prompt` per
+  `shared/fix_prompt_template.md`.
 
 ## fix_prompt Examples
 
@@ -427,8 +466,8 @@ if (balance < amount) throw new Error('Insufficient funds');
 
 ## Verification
 - Add a test: balance 50, withdraw 100 → expect it to throw, not succeed
-- Run: `npm test -- --grep "withdraw"`
-- `git grep -nE "getBalance\(" src/ | grep -v await` should return nothing
+- Run the project's test command for the withdraw tests
+- `git grep -nP "(?<!await )(?<!function )\bgetBalance\("` should return nothing
 ```
 
 ### Example 2: Check-then-act race allows double charge
@@ -456,7 +495,7 @@ await db.orders.update(id, { status: 'paid' });
 
 ## Required change
 Make the status transition atomic so only one caller wins the guard. Use a conditional update
-(or a transaction with row lock):
+(or a transaction with a row lock, if the database driver supports interactive transactions):
 ```typescript
 const claimed = await db.orders.update(
   { id, status: 'pending' },          // only matches if still pending
@@ -469,12 +508,13 @@ await db.orders.update({ id }, { status: 'paid' });
 
 ## Constraints
 - The claim must be a single atomic conditional write, not a read-then-write
-- On charge failure, reset status so the order isn't stuck in `charging`
+- When the processor declines the charge, reset the status so the order isn't stuck in `charging`
+- When the outcome is unknown (a timeout), do not reset it: the charge may have gone through. Retry with the same idempotency key, or look the charge up first
 - Preserve idempotency for the legitimate retry case
 
 ## Verification
 - Add a concurrency test: fire two checkouts for one order → exactly one chargeCard call
-- Run: `npm test -- --grep "checkout"`
+- Run the project's test command for the checkout tests
 ```
 
 ## Edge Cases

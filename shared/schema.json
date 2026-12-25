@@ -156,7 +156,7 @@
             ],
             "minimum": 0,
             "maximum": 100,
-            "description": "0-100 integer score, null if not applicable"
+            "description": "0-100 integer score. Null if not applicable, or if the audit of this dimension failed (then applicable stays true and notes starts with 'AUDIT FAILED:')"
           },
           "weight": {
             "type": "number",
@@ -261,6 +261,19 @@
             ],
             "description": "Finding severity level"
           },
+          "rule_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64,
+            "description": "Rule ID from the dimension's rubric.md, e.g. SEC-CRYPTO-004. Developers copy it into a tenet-ignore comment or a [suppressions] entry."
+          },
+          "rule": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Same value as rule_id, set by the orchestrator for the dashboard. Left out when there is no rule ID."
+          },
           "title": {
             "type": "string",
             "maxLength": 100,
@@ -305,7 +318,7 @@
               "tree_sitter",
               "heuristic"
             ],
-            "description": "Confidence tier of the detection method"
+            "description": "Confidence tier of the detection method. No current skill emits tree_sitter; it stays valid for older reports."
           },
           "suppressed": {
             "type": "boolean",

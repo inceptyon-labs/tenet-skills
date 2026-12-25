@@ -5,7 +5,7 @@ when_to_use: "Run a Tenet audit, healthcheck, project audit, code quality audit,
 disable-model-invocation: true
 model: sonnet
 allowed-tools: Bash Read Write Glob Grep Agent
-argument-hint: "[fable|opus|sonnet|haiku] [no-upload] [dry-run] [--dimensions a,b,c] [--judge m] [--worker m]"
+argument-hint: "[fable|opus|sonnet|haiku] [no-upload] [dry-run] [allow-partial] [--dimensions a,b,c] [--judge m] [--worker m]"
 ---
 
 # Tenet Orchestrator
@@ -37,15 +37,17 @@ The orchestrator runs `tenet-toolchain` (as a subagent) to produce all toolchain
 Specialist skills are run by subagents that read `SKILL.md` from disk, so the orchestrator needs the plugin's absolute path. Resolve it once, in this order:
 
 ```bash
-PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-}"
-if [ -z "$PLUGIN_ROOT" ] || [ ! -f "$PLUGIN_ROOT/skills/tenet-orchestrator/SKILL.md" ]; then
-  PLUGIN_ROOT=$(find ~/.claude/plugins ~/src ~/Development -maxdepth 6 -path '*/skills/tenet-orchestrator/SKILL.md' 2>/dev/null \
+PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}"
+if [ ! -f "$PLUGIN_ROOT/skills/tenet-orchestrator/SKILL.md" ]; then
+  PLUGIN_ROOT=$(find ~/.claude/plugins ~/src ~/Development -maxdepth 8 -path '*/skills/tenet-orchestrator/SKILL.md' 2>/dev/null \
     | head -1 | sed 's#/skills/tenet-orchestrator/SKILL.md$##')
 fi
 [ -f "$PLUGIN_ROOT/shared/verification.md" ] || { echo "Cannot locate tenet-skills plugin root"; exit 1; }
 ```
 
-Every path handed to a subagent is built from `$PLUGIN_ROOT`.
+Claude Code replaces the exact text `${CLAUDE_PLUGIN_ROOT}` when it loads this skill; it is not an
+environment variable, so do not add a default (`:-`) to it. Every path handed to a subagent is built
+from `$PLUGIN_ROOT`.
 
 ## Procedure
 
@@ -62,6 +64,7 @@ Parse `$ARGUMENTS`. Both `--flag` forms and bare words are accepted, in any orde
 | `--skip-upload` | `no-upload`, `skip-upload`, `local` | Write `final-report.json` and print the report to the terminal; do not POST to the dashboard |
 | `--dry-run` | `dry-run` | Show which dimensions would run, on which model, and which are skipped and why. Run nothing |
 | `--dimensions <a,b,c>` | `dims=a,b,c` | Only run the listed dimensions (intersected with applicability) |
+| `--allow-partial` | `allow-partial` | Upload even though a dimension failed (Step 6) |
 
 Model precedence, highest first: command-line argument → `[dimensions.<key>].model` → `[models]` tier → built-in default. Print the resolved model per dimension before spawning anything so the cost is visible up front.
 
@@ -76,12 +79,14 @@ There is no `--setup` flag. Setup is a user-invoked skill: `/tenet-skills:tenet-
 SLUG=$(basename "$(pwd)" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g' | sed 's/--*/-/g' | sed 's/^-//' | sed 's/-$//')
 
 # Human-readable name (from package.json if available, else directory name)
-NAME=$(jq -r '.name // empty' package.json 2>/dev/null || basename "$(pwd)")
+NAME=$(jq -r '.name // empty' package.json 2>/dev/null)
+[ -n "$NAME" ] || NAME=$(basename "$(pwd)")
 
 # Git metadata
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BRANCH=$(git branch --show-current 2>/dev/null || echo "unknown")
-REPO_URL=$(git remote get-url origin 2>/dev/null || echo "")
+# Remove credentials embedded in the URL (https://token@host/...); this value is uploaded.
+REPO_URL=$(git remote get-url origin 2>/dev/null | sed -E 's#://[^/@]*@#://#')
 ```
 
 ### Step 2: Check for Configuration
@@ -123,17 +128,17 @@ This step only prevents spawning subagents for dimensions that obviously cannot 
 | debt | Never skipped |
 | testing | Never skipped |
 | docs | Never skipped |
-| accessibility | Census has zero HTML/JSX/TSX/Vue/Svelte files |
-| api-contract | No file matching `openapi*`, `swagger*`, `*.graphql`, `schema.gql`, or `routes?/`, `api/`, `controllers?/`, `handlers?/`, `trpc` in a tracked path |
+| accessibility | No tracked `*.html`, `*.jsx`, `*.tsx`, `*.vue`, `*.svelte`, `*.swift` or `*.dart` file |
+| api-contract | No file matching `openapi*`, `swagger*`, `*.graphql`, `schema.gql`, or `routes?/`, `api/`, `controllers?/`, `handlers?/`, `trpc` in a tracked path, **and** `git grep -lE "from ['\"](hono|express|fastify|koa|@trpc/server|electron)|tauri::command|FastAPI\(|Flask\("` returns nothing |
 | secrets | Never skipped |
 | errors | Never skipped |
 | observability | Never skipped |
-| build-ci | Never skipped — missing CI config is itself a critical finding |
+| build-ci | Never skipped: a missing CI config is itself a finding |
 | privacy-data | Rarely skipped. Skip only for pure libraries/CLIs with no user, account, email, customer, or profile tables/types (`git grep -lqiE "email|user_id|customer|profile|address|phone"` returns nothing) |
-| supply-chain-license | No dependency manifest, `Dockerfile`, or `.github/workflows/` tracked |
-| infra-cloud | No `*.tf`, `*.tfvars`, `Pulumi.*`, `serverless.y*ml`, `docker-compose*.y*ml`, `k8s/`, `helm/`, `*.yaml` under `deploy/`/`infra/`/`manifests/`, `wrangler.toml`, `fly.toml`, `vercel.json`, `netlify.toml`, `app.yaml`, `cdk.json` |
-| database-migrations | No `migrations?/`, `drizzle/`, `prisma/`, `alembic/`, `db/migrate/`, `*.sql`, `schema.prisma`, `schema.rb` tracked |
-| release-ops | No `Dockerfile`, `.github/workflows/`, `package.json` with a `publish`/`release` script, `fastlane/`, `*.xcodeproj`, `pubspec.yaml`, `Cargo.toml` with `[package]`, `setup.py`/`pyproject.toml` with a build backend |
+| supply-chain-license | No dependency manifest, `Dockerfile`, Compose file, or `.github/workflows/` tracked |
+| infra-cloud | No `*.tf`, `*.tfvars`, `Pulumi.*`, `serverless.y*ml`, `docker-compose*.y*ml`, `k8s/`, `helm/`, `*.yaml` under `deploy/`/`infra/`/`manifests/`, `wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, `cloudflare.config.ts`, `compose*.y*ml`, `fly.toml`, `vercel.json`, `netlify.toml`, `app.yaml`, `cdk.json` |
+| database-migrations | No `migrations?/`, `drizzle/`, `drizzle.config.*`, `prisma/`, `alembic/`, `db/migrate/`, `*.sql`, `schema.prisma`, `schema.rb`, `*.xcdatamodeld` tracked, **and** no on-device store: `git grep -lE "import (SwiftData|CoreData|GRDB)|androidx\.room|package:(sqflite|drift|isar|hive)"` returns nothing |
+| release-ops | No `Dockerfile`, `.github/workflows/`, `wrangler.*`, `cloudflare.config.ts`, `tauri.conf.json`, `package.json` with a `publish`/`release` script, `fastlane/`, `*.xcodeproj`, `pubspec.yaml`, `Cargo.toml` with `[package]`, `setup.py`/`pyproject.toml` with a build backend |
 
 Also check `[dimensions]` section of `.healthcheck.toml` for explicit `"off"` overrides.
 
@@ -164,15 +169,36 @@ When a newer frontier model ships, change `judge` in `.healthcheck.toml`. No ski
 
 ### Step 5: Run Dimension Subagents
 
-Spawn **one Agent per applicable dimension, all in a single message** so they run in parallel. Each gets `model` from Step 4b and this prompt, with `<dimension>` and `<model tier>` filled in:
+Spawn **one Agent per applicable dimension, in two waves**: all `judge` dimensions in one message, then,
+once they return, all `worker` dimensions in one message. Agents within a wave run in parallel. Two
+waves keep one burst from using up the account's rate limit and killing every agent at once.
+
+Before the first wave, write `.healthcheck/state/run.json` with the full commit SHA and the dimensions
+to run. Update it as agents return:
+
+```json
+{
+  "commit": "<git rev-parse HEAD>",
+  "started_at": "<ISO-8601>",
+  "dimensions": { "security": "done", "errors": "failed", "docs": "pending" }
+}
+```
+
+If the file already exists for the same commit and this run uses `--dimensions`, keep the entries of
+the dimensions that are not being re-run. Otherwise start it empty. A dimension is `done` only when its
+agent returned and `.healthcheck/reports/<dimension>.json` was written after the agent started and
+parses with `jq`.
+
+Each agent gets `model` from Step 4b and this prompt, with `<dimension>` filled in:
 
 ```
 You are running the Tenet "<dimension>" audit dimension against the repository at $(pwd).
 
 1. Read $PLUGIN_ROOT/skills/tenet-<dimension>/SKILL.md and $PLUGIN_ROOT/skills/tenet-<dimension>/rubric.md.
 2. Read every file under $PLUGIN_ROOT/shared/ that the SKILL.md references. Always read
-   $PLUGIN_ROOT/shared/scan-discipline.md, $PLUGIN_ROOT/shared/verification.md, and
-   $PLUGIN_ROOT/shared/severity.md even if not referenced.
+   scan-discipline.md, verification.md, severity.md, suppressions.md and ownership.md from that
+   directory even if not referenced. Honor every tenet-ignore comment and [suppressions] entry, and
+   leave out defects that ownership.md assigns to another dimension.
 3. Follow the SKILL.md procedure exactly. Toolchain outputs are already in .healthcheck/toolchain/.
    Do not re-run the toolchain. Do not modify any file outside .healthcheck/.
 4. Write .healthcheck/reports/<dimension>.json exactly as the SKILL.md specifies.
@@ -182,23 +208,33 @@ You are running the Tenet "<dimension>" audit dimension against the repository a
 Report only issues that actually exist on reachable code paths. Zero findings is a valid result.
 ```
 
-**Concurrency and rate limits.** The Agent tool caps concurrent subagents (20 by default) and a
-burst of 20 audits can exhaust the account's session limit mid-run, killing every agent at once
-with HTTP 429. Run in two waves: the `judge` dimensions first (7 agents), then the `worker`
-dimensions once those return. If any agent dies with a rate-limit error, **stop spawning**. Do not
-retry; report which dimensions completed (their JSON is on disk), which did not, and when the
-limit resets. Delete `.healthcheck/tmp/*-worklog.md` for the failed dimensions so a re-run starts
-clean. `--dimensions` lets the user re-run only the missing ones.
+**Rate limits.** If any agent dies with a rate-limit error (HTTP 429), **stop spawning** and do not
+retry. Report which dimensions completed, which did not, and when the limit resets. Delete
+`.healthcheck/tmp/*-worklog.md` for the failed dimensions so a re-run starts clean.
 
-Dimension subagents are independent. `correctness` reads `.healthcheck/reports/complexity.json` when present and falls back to its own path selection when it is not, so it does not need to wait for `complexity`.
+**Other failures.** If an agent fails or returns without writing its report, retry it once. If it fails
+again, mark it `failed` in `run.json` and continue with the others. Never mark a failed dimension as not
+applicable: that drops it from the weighted average and raises the composite score.
 
-If an Agent fails or returns without writing its report, retry it once. If it fails again, mark the dimension `applicable: false` with a note and continue.
+Dimension subagents are independent. `correctness` reads `.healthcheck/reports/complexity.json` when
+present and falls back to its own path selection when it is not, so it does not need to wait for
+`complexity`.
 
 Each subagent writes its output to `.healthcheck/reports/{dimension}.json`. The orchestrator reads those files in Step 6 and never reads a specialist's SKILL.md.
 
 ### Step 6: Aggregate Report
 
-Read all dimension reports and aggregate into the final payload matching the schema in `shared/schema.json`:
+Aggregate only the dimensions that `.healthcheck/state/run.json` marks `done` for the current commit.
+Other files in `.healthcheck/reports/` are left over from earlier runs; ignore them.
+
+Add an entry for each `failed` dimension: `applicable: true`, `score: null`, `findings: []`, and `notes`
+starting with `AUDIT FAILED:` and the reason. A run with a failed dimension is **partial**. Its composite
+covers fewer dimensions and cannot be compared with earlier runs, so write `final-report.json`, print the
+summary, and do not upload unless `--allow-partial` was passed. Tell the user the command that finishes
+the run: `/tenet-skills:tenet-orchestrator --dimensions <failed,...>`. That re-run merges the finished
+dimensions from `run.json` if the commit has not changed.
+
+Build the payload to match the schema in `shared/schema.json`:
 
 Set `orchestrator_version` from the plugin manifest, never from a remembered number:
 `jq -r .version "$PLUGIN_ROOT/.claude-plugin/plugin.json"`.
@@ -231,8 +267,11 @@ Dashboard compatibility contract:
 - `run.lines_of_code` drives the **Lines of Code** header value.
 - `dimensions[].checks` drives each dimension's **What was tested** section. If this array is missing or empty, the dashboard falls back to a generic "This skill did not report a structured list of checks" message.
 - `dimensions[key="testing"].metrics.mutation_*` drives the dedicated **Mutation Testing** panel that appears below the dimension table.
+- `dimensions[key="accessibility"].metrics.ux_review_*` and its `UX review` check carry the newest UX review. The dashboard shows the check under **What was tested**.
+- `findings[].dimension` is required. Set it to the `key` of the report the finding came from.
+- `findings[].rule` is the rule ID the dashboard shows and searches. The dimension reports call it `rule_id`, which the dashboard drops, so copy each `rule_id` into `rule` and keep both. Leave `rule` out when there is no ID; `null` is rejected.
 
-Populate `run.lines_of_code` and `run.files_analyzed` from `.healthcheck/toolchain/language-census.json`. Prefer `total_loc` and `total_files` when present. If an older census omits those totals, sum `languages[].loc` and `languages[].files` instead of leaving the header blank.
+Populate `run.lines_of_code` and `run.files_analyzed` from `.healthcheck/toolchain/language-census.json`. Prefer `total_loc` and `total_files` when present. If an older census omits those totals, sum `languages[].loc` and `languages[].files` instead of leaving the header blank. If a value is unknown, leave the key out; the dashboard rejects `null` there.
 
 Every aggregated dimension entry must carry forward:
 - `applicable`
@@ -266,7 +305,7 @@ Mutation testing is not a separate dimension. Preserve standardized mutation met
     "mutation_available": true,
     "mutation_provider": "muter",
     "mutation_scoring_mode": "informational",
-    "mutation_score_pct": 74.2,
+    "mutation_score_pct": 78.8,
     "mutation_rating": "good",
     "mutation_mutants_total": 132,
     "mutation_mutants_killed": 98,
@@ -283,6 +322,34 @@ Phase behavior:
 - **Phase 2:** when `[testing.mutation].mode = "bonus"`, `tenet-testing` may include a small positive `mutation_bonus_applied`; the orchestrator uses the already-computed testing score and does not apply any additional mutation math.
 - Missing mutation data never creates a top-level score penalty during Phase 1 or Phase 2.
 
+**UX review.** The `ux-heuristic-review` skill scores an app's interface and saves each run under
+`.ux-review/`. Tenet does not run it and does not count its score. If the project has a finished run, show
+the newest one next to the accessibility results:
+
+```bash
+# Run folders are named by date and time, so the last one is the newest. Older runs have only the .js file.
+ux=$(find .ux-review -type f \( -path '*/report/data/report.json' -o -path '*/report/data/report-data.js' \) 2>/dev/null | LC_ALL=C sort | tail -1)
+if [ -n "$ux" ]; then
+  mkdir -p .healthcheck/tmp
+  sed -e '1s/^window\.UX_REPORT = //' -e '$s/;$//' "$ux" > .healthcheck/tmp/ux-review.json
+  commit=$(jq -r '.meta.commit // "" | tostring | select(test("^[0-9a-f]{7,40}$"))' .healthcheck/tmp/ux-review.json)
+  behind=$([ -n "$commit" ] && git rev-list --count "$commit..HEAD" 2>/dev/null)
+  jq -c --arg report "${ux%/data/*}/index.html" --argjson behind "${behind:-null}" '{
+    ux_review_available: true, ux_review_score: .overall.score, ux_review_band: .overall.band,
+    ux_review_date: (.meta.date // .generatedAt | tostring | .[0:10]), ux_review_commits_behind: $behind,
+    ux_review_findings: (.findings | length), ux_review_report: $report,
+    ux_review_dimensions: ([.dimensions[] | {key, value: .score}] | from_entries)}' .healthcheck/tmp/ux-review.json
+fi
+```
+
+- Merge the printed object into the accessibility dimension's `metrics`, and add one entry to its `checks`:
+  `{"name": "UX review", "status": "info", "tool": "ux-heuristic-review", "description": "67 of 100 (Fair) on
+  2026-01-15, 12 commits ago. Not part of the Tenet score."}`. Leave out the commit count when it is `null`.
+- Never change the accessibility score, the composite, or any finding because of it, and do not copy its
+  findings: some of them repeat what the accessibility dimension already reports.
+- Nothing printed, or an error from `jq`: leave the keys and the check out. No review is not a finding.
+- When accessibility is not part of the run or not applicable, only print the line in Step 8.
+
 Before writing or uploading `final-report.json`, validate every finding against the shared fix prompt contract:
 
 - `fix_prompt` must contain a `## Location` section.
@@ -293,6 +360,11 @@ Before writing or uploading `final-report.json`, validate every finding against 
 - The `- Line:` value must match the finding's top-level `line` field, or `N/A` when `line` is `null`.
 - For findings with a precise source location, `line` is a 1-based integer and `- Line:` uses the same integer.
 - For file-level, project-level, dependency-level, cloud-account-level, or other non-local findings, `line` is `null` and `- Line: N/A`.
+
+Also scan `title`, `description`, `snippet`, `fix_prompt` and `notes` of every finding for unmasked
+credentials before writing the file, and mask any you find (first 4 characters, then `****`; only `****` when the value is shorter than 12
+characters). The report
+leaves the machine; the finding is still useful without the value.
 
 If a specialist skill emits a finding with a missing or malformed `fix_prompt`, do not upload the raw malformed finding. Repair only the structural wrapper by prepending this standard Location block while preserving the specialist's original guidance below it:
 
@@ -336,7 +408,7 @@ Apply dimension weights from `.healthcheck.toml` `[weights]` section, falling ba
 
 Read `HEALTHCHECK_DASHBOARD_URL` and `HEALTHCHECK_API_TOKEN` from environment.
 
-**If both are set:**
+**If both are set** and the run is complete (or `--allow-partial` was passed):
 ```bash
 curl -s -o /tmp/tenet-response.json -w "%{http_code}" \
   -X POST \
@@ -349,7 +421,7 @@ curl -s -o /tmp/tenet-response.json -w "%{http_code}" \
 On success (2xx): Print the dashboard URL for the project.
 On failure (4xx/5xx): Save payload to `.healthcheck/reports/last-upload.json` and print the curl command for manual retry.
 
-**If `--skip-upload` was passed:** do not POST. Print the Step 8 summary table, then a compact findings list for every `critical` and `major` finding (`severity  dimension  file:line  title`, one per line, grouped by dimension), then the path to `final-report.json`. Do not dump the full JSON; it is on disk.
+**If `--skip-upload` was passed:** do not POST. Print the Step 8 summary table, then a compact findings list for every `critical` and `major` finding (`severity  rule_id  file:line  title`, one per line, grouped by dimension), then the path to `final-report.json`. Do not dump the full JSON; it is on disk.
 
 **If env vars are missing:**
 Print the same terminal report as `--skip-upload` and instruct:
@@ -374,12 +446,18 @@ Dashboard upload skipped — set these environment variables to enable:
 ╰─────────────────┴───────┴───────┴────────────────────────────────╯
 
 Toolchain: semgrep ✓  gitleaks ✓  eslint ✓  npm_audit ✓  (4/6 tools ran)
-Mutation: muter 74.2% good (98/132 killed, 28 survived)  mode=informational
+Mutation: muter 78.8% good (104/132 detected, 28 survived)  mode=informational
+UX review: 67 (Fair) on 2026-01-15, 12 commits ago  not in the score
 Report: .healthcheck/reports/final-report.json
 Dashboard: http://localhost:8787/projects/my-project
 ```
 
+Show a failed dimension as `FAILED` in the score column, and label the composite `COMPOSITE (partial, 18/20)`
+when any dimension failed.
+
 Only print the Mutation line when the testing dimension includes `metrics.mutation_available = true`. If mutation mode is configured but no report is available, print a compact note such as `Mutation: no report found (informational)`.
+
+Only print the UX review line when Step 6 found a review.
 
 Delta is computed by comparing against `.healthcheck/reports/previous-report.json` if it exists. Before writing the new final report, copy the current one to `previous-report.json`.
 
@@ -388,18 +466,20 @@ Delta is computed by comparing against `.healthcheck/reports/previous-report.jso
 - `.healthcheck/reports/final-report.json` — the complete aggregated report
 - `.healthcheck/reports/previous-report.json` — the prior run (for delta computation)
 - `.healthcheck/reports/last-upload.json` — saved on upload failure for manual retry
+- `.healthcheck/state/run.json` — which dimensions finished for which commit
 
 ## Constraints
 
 - NEVER proceed without `.healthcheck.toml` — tell the user to run setup and halt
 - ALWAYS run `tenet-toolchain` before any dimension subagent
 - Specialist skills run in isolated subagents (Agent tool) that read their own SKILL.md. The orchestrator NEVER invokes a specialist via the Skill tool and NEVER reads a specialist SKILL.md into its own context; both would pull every specialist's procedure into one window and switch the orchestrator's model mid-run.
-- Spawn all dimension subagents in one message so they run in parallel
+- Spawn dimension subagents in two waves (`judge`, then `worker`), each wave in one message
 - Model per dimension comes from `[models]` / `[dimensions.<key>].model` in `.healthcheck.toml` (Step 4b), never from a hardcoded value in this file
 - The composite score is the weighted average of all applicable dimension scores
 - Scoring math is pure — no LLM judgment in arithmetic
 - Mutation testing belongs under the `testing` dimension, not as its own dimension. The orchestrator preserves mutation metrics for dashboard visualization and never applies a penalty for missing mutation data.
-- If a dimension subagent fails twice, log the error, mark that dimension as `applicable: false` with a note, and continue
+- The UX review score is shown with its date and never changes a Tenet score.
+- If a dimension subagent fails twice, report it as failed (`applicable: true`, `score: null`) and do not upload without `--allow-partial`. NEVER record a failure as `applicable: false`
 - NEVER upload a finding whose `fix_prompt` is missing a `## Location` block with `- File:`, `- Line:`, and `- Dimension:` entries.
 - NEVER invent source line numbers while normalizing malformed `fix_prompt`s. Use the finding's top-level `line` value exactly, or `N/A` when it is `null`.
 

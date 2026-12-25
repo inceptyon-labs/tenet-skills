@@ -1,0 +1,308 @@
+[
+  {
+    "id": "testing-coverage-find",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "-name 'clover.xml'",
+    "files": { "src/a.ts": "x" },
+    "untracked": {
+      "coverage/clover.xml": "x",
+      "packages/api/coverage/coverage-final.json": "{}",
+      "node_modules/pkg/lcov.info": "x",
+      "Build/Run.xcresult/coverage.xml": "x"
+    },
+    "expect": ["./coverage/clover.xml", "./packages/api/coverage/coverage-final.json", "./Build/Run.xcresult"],
+    "reject": ["node_modules", "Run.xcresult/coverage.xml"]
+  },
+  {
+    "id": "testing-framework-js",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "@cloudflare/vitest-(?:plugin",
+    "files": {
+      "package.json": "{\"devDependencies\": {\"@playwright/test\": \"1\", \"@cloudflare/vitest-plugin\": \"1\"}}",
+      "apps/web/package.json": "{\"devDependencies\": {\"vitest\": \"4\", \"jest-axe\": \"9\"}}"
+    },
+    "expect": ["@playwright/test", "@cloudflare/vitest-plugin", "vitest"],
+    "reject": ["jest"]
+  },
+  {
+    "id": "testing-framework-native",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "import \\K(?:XCTest|Testing",
+    "files": {
+      "AppTests/CartTests.swift": ["import Testing", "@testable import App"],
+      "AppTests/OldTests.swift": "import XCTest",
+      "test/cart_test.dart": "import 'package:flutter_test/flutter_test.dart';",
+      "src/lib.rs": "#[tokio::test]"
+    },
+    "expect": ["Testing", "XCTest", "flutter_test", "#[tokio::test]"],
+    "reject": ["App\n"]
+  },
+  {
+    "id": "testing-framework-other",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "pytest|junit|testng",
+    "files": { "pytest.ini": "[pytest]", "app/build.gradle.kts": "testImplementation(\"org.junit.jupiter:junit-jupiter\")", "notes.md": "pytest" },
+    "expect": ["pytest.ini", "app/build.gradle.kts"],
+    "reject": ["notes.md"]
+  },
+  {
+    "id": "testing-lcov-totals",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "awk -F: '/^LF:/",
+    "block": true,
+    "files": { "coverage/lcov.info": ["SF:a.ts", "BRF:4", "BRH:1", "LF:10", "LH:3", "end_of_record", "SF:b.ts", "LF:30", "LH:9", "end_of_record"] },
+    "expect": ["lines 12/40 branches 1/4"]
+  },
+  {
+    "id": "testing-coverage-configured",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "collectCoverage",
+    "files": {
+      "package.json": "{\"scripts\": {\"test:cov\": \"vitest run --coverage\"}}",
+      "vite.config.ts": "test: { coverage: { provider: 'v8' } }",
+      "pyproject.toml": "[tool.coverage.run]",
+      "App.xctestplan": "\"codeCoverageEnabled\" : true",
+      "src/insurance.ts": "const coverage = { plan: 1 }"
+    },
+    "expect": ["package.json:1", "vite.config.ts:1", "pyproject.toml:1", "App.xctestplan:1"],
+    "reject": ["insurance.ts"]
+  },
+  {
+    "id": "testing-mutation-find",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "-name 'mutation-testing.json'",
+    "files": { "src/a.ts": "x" },
+    "untracked": { "reports/mutation/mutation.json": "{}", "target/pit-reports/mutations.xml": "x", "node_modules/p/mutation.json": "{}" },
+    "expect": ["./reports/mutation/mutation.json", "./target/pit-reports/mutations.xml"],
+    "reject": ["node_modules"]
+  },
+  {
+    "id": "testing-stryker-score",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "jq '[.files[].mutants[].status]",
+    "block": true,
+    "files": {
+      "reports/mutation/mutation.json": "{\"files\": {\"a.ts\": {\"mutants\": [{\"status\": \"Killed\"}, {\"status\": \"Timeout\"}, {\"status\": \"Survived\"}, {\"status\": \"NoCoverage\"}, {\"status\": \"CompileError\"}]}}}"
+    },
+    "expect": ["\"killed\": 1", "\"timed_out\": 1", "\"survived\": 2", "\"score_pct\": 50"]
+  },
+  {
+    "id": "testing-ratio",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "TEST_FILES=$(",
+    "block": true,
+    "files": {
+      "src/cart.ts": "x", "src/cart.test.tsx": "x", "src/types.d.ts": "x", "vite.config.ts": "x",
+      "web/__tests__/page.jsx": "x", "web/Page.svelte": "x",
+      "App/Cart.swift": "x", "AppTests/CartTests.swift": "x", "AppTests/Helpers.swift": "x",
+      "lib/cart.dart": "x", "lib/cart.g.dart": "x", "test/cart_test.dart": "x",
+      "api/cart.py": "x", "tests/test_cart.py": "x", "tests/conftest.py": "x",
+      "core/lib.rs": "#[cfg(test)]"
+    },
+    "expect": ["test_files=6 source_files=6"]
+  },
+  {
+    "id": "testing-ratio-no-tests",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "TEST_FILES=$(",
+    "block": true,
+    "files": { "App/Cart.swift": "x", "src/latest.ts": "x" },
+    "expect": ["test_files=0 source_files=2"]
+  },
+  {
+    "id": "testing-hidden-tests",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "\\bXCTestCase\\b",
+    "files": { "Checks/Cart.swift": "final class CartChecks: XCTestCase {", "suite/cart.js": "test('adds an item', () => {", "src/re.ts": "if (pattern.test('x')) {", "README.md": "test('example', () => {" },
+    "expect": ["Checks/Cart.swift", "suite/cart.js"],
+    "reject": ["src/re.ts", "README.md"]
+  },
+  {
+    "id": "testing-critical-paths",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "w ~ /(^|[^a-z])(auth",
+    "block": true,
+    "files": {
+      "src/latestAuth.ts": "x", "src/inspectSession.ts": "x", "App/OAuthClient.swift": "x", "server/signIn.ts": "x", "src/authorize.ts": "x",
+      "lib/paymentMethods.dart": "x", "src/export-data.mjs": "x", "src/encryption.py": "x",
+      "src/author.ts": "x", "src/design.ts": "x", "src/assign.ts": "x", "src/keyboard.ts": "x", "src/tokens.css": "x",
+      "db/migrations/001_sessions.sql": "x", "src/auth.test.ts": "x", "tests/login.ts": "x", "AppTests/LoginHelper.swift": "x"
+    },
+    "expect": ["auth\tsrc/latestAuth.ts", "auth\tsrc/inspectSession.ts", "auth\tApp/OAuthClient.swift", "auth\tserver/signIn.ts", "auth\tsrc/authorize.ts", "money\tlib/paymentMethods.dart", "data\tsrc/export-data.mjs", "crypto\tsrc/encryption.py"],
+    "reject": ["author.ts", "design.ts", "assign.ts", "keyboard.ts", "tokens.css", "001_sessions", "auth.test.ts", "tests/login.ts", "LoginHelper"]
+  },
+  {
+    "id": "testing-critical-lookup",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "b=$(basename \"$f\")",
+    "block": true,
+    "files": {
+      "src/auth/session.ts": "x", "src/app.ts": "import { read } from './auth/session'",
+      "test/login.test.ts": "import { read } from '../src/auth/session'",
+      "test/cart.test.ts": "const sessions = 1"
+    },
+    "expect": ["test/login.test.ts"],
+    "reject": ["src/app.ts", "cart.test.ts"]
+  },
+  {
+    "id": "testing-focus-markers",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "(?:fit|fdescribe|fcontext)",
+    "block": true,
+    "files": {
+      "src/a.test.ts": ["describe.only('a', () => {", "test.describe.only('b', () => {", "fit('c', () => {"],
+      "tests/test_model.py": "model.fit('X', y)",
+      "src/b.test.ts": "expect(css).toBe('repeat(auto-fit, 1fr)')",
+      "src/only.ts": "it.only('x')"
+    },
+    "expect": ["src/a.test.ts:1", "src/a.test.ts:2", "src/a.test.ts:3"],
+    "reject": ["test_model.py", "src/b.test.ts", "src/only.ts"]
+  },
+  {
+    "id": "testing-skip-markers",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "pytest\\.mark\\.skip",
+    "block": true,
+    "files": {
+      "src/a.test.ts": ["it.skip('a', () => {", "test.skipIf(isWindows)('b', () => {", "xit('c', () => {"],
+      "tests/test_a.py": ["@pytest.mark.skip(reason='x')", "@unittest.skip('x')", "@pytest.mark.skipif(sys.platform == 'win32')"],
+      "AppTests/CartTests.swift": ["@Test(.disabled(\"flaky\"))", "throw XCTSkip(\"no network\")", "try XCTSkipIf(isCI)"],
+      "test/cart_test.dart": ["}, skip: 'broken');", "query(skip: 10);"],
+      "src/lib.rs": "#[ignore = \"slow\"]",
+      "App/Form.swift": ".disabled(isSaving)"
+    },
+    "expect": ["src/a.test.ts:1", "src/a.test.ts:3", "test_a.py:1", "test_a.py:2", "CartTests.swift:1", "CartTests.swift:2", "cart_test.dart:1", "src/lib.rs:1"],
+    "reject": ["src/a.test.ts:2", "test_a.py:3", "CartTests.swift:3", "cart_test.dart:2", "App/Form.swift"]
+  },
+  {
+    "id": "testing-retries-timeouts",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "jest\\.retryTimes",
+    "block": true,
+    "files": {
+      "src/a.test.ts": ["jest.retryTimes(3)", "jest.setTimeout(60000)", "vi.setTimeout(5_000)", "test('x', { retry: 2 }, fn)"],
+      "playwright.config.ts": ["retries: process.env.CI ? 2 : 0,", "timeout: 30_000,", "timeout: 120_000,"]
+    },
+    "expect": ["src/a.test.ts:1", "src/a.test.ts:2", "src/a.test.ts:4", "playwright.config.ts:3"],
+    "reject": ["src/a.test.ts:3", "playwright.config.ts:1", "playwright.config.ts:2"]
+  },
+  {
+    "id": "testing-skip-age",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "git blame -L",
+    "block": true,
+    "files": { "src/api/orders.test.ts": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "it.skip('x')"] },
+    "expect": ["false\n0\n"]
+  },
+  {
+    "id": "testing-categories-present",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "exports\\.default\\.fetch",
+    "block": true,
+    "files": {
+      "test/worker.test.ts": "const res = await exports.default.fetch(new Request('http://x/'))",
+      "test/api.test.ts": "const res = await app.request('/orders')",
+      "test/math.test.ts": "expect(add(1, 2)).toBe(3)",
+      "AppUITests/Flow.swift": "let app = XCUIApplication()",
+      "docs/integration.md": "x"
+    },
+    "expect": ["test/worker.test.ts", "test/api.test.ts", "AppUITests/Flow.swift"],
+    "reject": ["math.test.ts", "docs/integration.md"]
+  },
+  {
+    "id": "testing-categories-needed",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "export (?:async function|const) (?:GET|POST",
+    "block": true,
+    "files": {
+      "server/index.ts": "const app = new Hono<{ Bindings: Env }>()",
+      "src/routes/api/+server.ts": "export const POST = async () => {",
+      "api/main.py": "@app.get('/orders')",
+      "App/HomeView.swift": "    var body: some View {",
+      "lib/home.dart": "class Home extends StatelessWidget {",
+      "web/Page.svelte": "<h1>Hi</h1>",
+      "App/Parser.swift": "let tag = \"</b>\"",
+      "src/util.ts": "export const GETTER = 1"
+    },
+    "expect": ["server/index.ts", "+server.ts", "api/main.py", "App/HomeView.swift", "lib/home.dart", "web/Page.svelte"],
+    "reject": ["src/util.ts", "App/Parser.swift"]
+  },
+  {
+    "id": "testing-no-assertion",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "comm -12",
+    "block": true,
+    "files": {
+      "src/none.test.ts": ["import { expect, it } from 'vitest'", "it('should expect a total', () => { total([1]) })"],
+      "src/good.test.ts": "it('adds', () => { expect(add(1, 2)).toBe(3) })",
+      "AppTests/NoneTests.swift": "@Test func loads() { _ = Cart() }",
+      "AppTests/GoodTests.swift": "@Test func loads() { #expect(Cart().isEmpty) }",
+      "tests/test_none.py": ["def test_total():", "    total([1])"],
+      "tests/test_good.py": ["def test_total():", "    assert total([1]) == 1"],
+      "src/helpers.test.ts": "export const user = { id: 1 }"
+    },
+    "expect": ["src/none.test.ts\n", "AppTests/NoneTests.swift\n", "tests/test_none.py\n"],
+    "reject": ["good.test.ts", "GoodTests.swift", "test_good.py", "helpers.test.ts"]
+  },
+  {
+    "id": "testing-empty-body",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "(?:pass|\\.\\.\\.)",
+    "block": true,
+    "files": {
+      "src/a.test.ts": ["it('saves', () => {})", "it('saves', async () => { })", "it('saves', () => { save({}) ; expect(1 + n).toBe(2) })"],
+      "tests/test_a.py": "def test_save(): pass"
+    },
+    "expect": ["src/a.test.ts:1", "src/a.test.ts:2", "test_a.py:1"],
+    "reject": ["src/a.test.ts:3"]
+  },
+  {
+    "id": "testing-tautology",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "\\bXCTAssertTrue\\(\\s*true",
+    "block": true,
+    "files": {
+      "src/a.test.ts": ["  expect(true).toBe(true)", "  expect(user.id).toEqual(user.id)", "  expect(user.id).toEqual(user.idx)", "  expect(saved).toBe(true)"],
+      "AppTests/CartTests.swift": ["  XCTAssertTrue(true)", "  #expect(total == total)", "  #expect(total == totals)", "  #expect(trueCount == 2)"],
+      "tests/test_a.py": ["    assert True", "    assert Trueish(x)"]
+    },
+    "expect": ["src/a.test.ts:1", "src/a.test.ts:2", "CartTests.swift:1", "CartTests.swift:2", "test_a.py:1"],
+    "reject": ["src/a.test.ts:3", "src/a.test.ts:4", "CartTests.swift:3", "CartTests.swift:4", "test_a.py:2"]
+  },
+  {
+    "id": "testing-unawaited",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "(?:resolves|rejects)\\b",
+    "block": true,
+    "files": {
+      "src/a.test.ts": ["  expect(save()).rejects.toThrow()", "  await expect(save()).rejects.toThrow()", "  return expect(save()).resolves.toBe(1)", "  expect(page.getByText('Hi')).toBeVisible()", "  await expect(page).toHaveURL('/')", "  expect(pageCount).toBe(2)", "  expect(page).toBe(2)"]
+    },
+    "expect": ["src/a.test.ts:1", "src/a.test.ts:4"],
+    "reject": ["src/a.test.ts:2", "src/a.test.ts:3", "src/a.test.ts:5", "src/a.test.ts:6", "src/a.test.ts:7"]
+  },
+  {
+    "id": "testing-sleeps",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "\\bwaitForTimeout",
+    "block": true,
+    "files": {
+      "e2e/a.spec.ts": ["await page.waitForTimeout(500)", "await new Promise((r) => setTimeout(r, 200))", "await page.waitForURL('/done')", "jest.setTimeout(5000)"],
+      "tests/test_a.py": ["time.sleep(2)", "await asyncio.sleep(0)"],
+      "AppTests/CartTests.swift": "try await Task.sleep(for: .seconds(1))"
+    },
+    "expect": ["a.spec.ts:1", "a.spec.ts:2", "test_a.py:1", "CartTests.swift:1"],
+    "reject": ["a.spec.ts:3", "a.spec.ts:4", "test_a.py:2"]
+  },
+  {
+    "id": "testing-mock-count",
+    "file": "skills/tenet-testing/SKILL.md",
+    "contains": "head -n 30",
+    "block": true,
+    "files": {
+      "src/a.test.ts": ["vi.mock('./cart')", "vi.mock('./user')"],
+      "src/b.test.ts": "const fn = vi.fn()"
+    },
+    "expect": ["src/a.test.ts:2"],
+    "reject": ["src/b.test.ts"]
+  }
+]

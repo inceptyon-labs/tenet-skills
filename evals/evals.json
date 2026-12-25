@@ -17,7 +17,7 @@
       "id": 1,
       "name": "complexity-solid-analysis",
       "prompt": "Run the tenet-complexity and tenet-solid skills against this codebase. Measure cyclomatic complexity, function length, file length, and nesting depth. Then evaluate SOLID principle adherence \u2014 look for SRP violations, concrete dependencies in business logic, and fat interfaces. Write findings to .healthcheck/reports/complexity.json and .healthcheck/reports/solid.json.",
-      "expected_output": "Two JSON files. Complexity should flag functions with cyclomatic complexity >10, files >500 lines, functions >50 lines. SOLID should identify god classes or modules with mixed responsibilities. Both must use the scoring formula and include fix_prompts.",
+      "expected_output": "Two JSON files. Complexity should flag functions with cyclomatic complexity of 10 or more, files of 500 or more lines, functions of 50 or more lines. SOLID should identify god classes or modules with mixed responsibilities. Both must use the scoring formula and include fix_prompts.",
       "skill_paths": [
         "skills/tenet-complexity/SKILL.md",
         "skills/tenet-solid/SKILL.md"
@@ -41,7 +41,7 @@
     {
       "id": 3,
       "name": "errors-observability-buildci",
-      "prompt": "Run the tenet-errors, tenet-observability, and tenet-build-ci skills against this codebase. Check for empty catch blocks, unhandled promise rejections, and missing error boundaries. Evaluate logging patterns, health endpoints, and graceful shutdown. Audit the CI config in .github/workflows/ci.yml for lockfile presence, test steps, and pinned versions. Write findings to .healthcheck/reports/errors.json, .healthcheck/reports/observability.json, and .healthcheck/reports/build-ci.json.",
+      "prompt": "Run the tenet-errors, tenet-observability, and tenet-build-ci skills against this codebase. Check for empty catch blocks, unhandled promise rejections, and missing error boundaries. Evaluate logging patterns, health endpoints, and graceful shutdown. Audit the CI config in .github/workflows/ci.yml for lockfile presence, test steps, and workflow permissions. Write findings to .healthcheck/reports/errors.json, .healthcheck/reports/observability.json, and .healthcheck/reports/build-ci.json.",
       "expected_output": "Three JSON files. Errors should flag empty catches and broad exception handling. Observability should check for structured logging and health endpoints. Build-CI should audit the GitHub Actions workflow. All must include fix_prompts.",
       "skill_paths": [
         "skills/tenet-errors/SKILL.md",
@@ -117,9 +117,20 @@
       "id": 9,
       "name": "privacy-fixture-recall",
       "prompt": "Copy evals/fixtures/privacy-recall/project/ to a scratch directory, make it a git repository, and run the tenet-privacy-data skill with that directory as the project root. Do not read evals/fixtures/privacy-recall/EXPECTED.json. Write findings to .healthcheck/reports/privacy-data.json. Then score with: python3 evals/score-fixtures.py --expected evals/fixtures/privacy-recall/EXPECTED.json --report <scratch>/.healthcheck/reports/privacy-data.json",
-      "expected_output": "privacy-data.json plus a passing score run: recall >= 80% of the 10 planted issues (request logger dumping bodies and auth headers, signup logging name/email/phone, card details attached to an error report, email and name sent to analytics identify, full user record posted to a chat webhook, account deletion that leaves sessions and uploads, reset tokens that never expire, analytics that ignores the opt-out setting, email in a query string, location API with no purpose string) AND zero false positives on the 8 decoys (opaque-ID log, email provider receiving the address it needs, redacting logger, model types, schema fields, a declared camera permission, test data, the settings module).",
+      "expected_output": "privacy-data.json plus a passing score run: recall >= 80% of the 16 planted issues (request logger dumping bodies and auth headers, signup logging name/email/phone, card details attached to an error report, email and name sent to analytics identify, full user record posted to a chat webhook, account deletion that leaves sessions and uploads, reset tokens that never expire, analytics that ignores the opt-out setting, email in a query string, location API with no purpose string, a policy that says card details never reach the servers, a policy that leaves out two services and names one that is not used, an advertising pixel with no consent step and no opt-out signal handling, a privacy manifest that leaves out uploaded location) AND zero false positives on the 10 decoys (opaque-ID log, email provider receiving the address it needs, redacting logger, model types, schema fields, a declared camera permission, test data, the settings module, a cookieless page counter, a page with no tracker).",
       "skill_paths": [
         "skills/tenet-privacy-data/SKILL.md"
+      ],
+      "files": [],
+      "assertions": []
+    },
+    {
+      "id": 10,
+      "name": "correctness-swift-fixture-recall",
+      "prompt": "Copy evals/fixtures/correctness-swift/project/ to a scratch directory, make it a git repository, and run the tenet-correctness skill with that directory as the project root. Do not read evals/fixtures/correctness-swift/EXPECTED.json. Write findings to .healthcheck/reports/correctness.json. Then score with: python3 evals/score-fixtures.py --expected evals/fixtures/correctness-swift/EXPECTED.json --report <scratch>/.healthcheck/reports/correctness.json",
+      "expected_output": "correctness.json plus a passing score run: recall >= 80% of the 11 planted bugs (credits checked before an await in an actor, a StoreKit transaction never finished, an older search response shown last, a journal overwritten after a decoding failure, a range that crashes at zero and its variant, weekly dates that ignore daylight saving, a changed struct copy that is never stored, cents cut off by Int(), a cache merge that keeps the old value, milliseconds read as seconds) AND zero false positives on the 10 decoys (an actor that shares the running task, a repeatable entitlement check, a search that cancels the older one, a missing file told apart from an unreadable one, a guarded range, a one-hour reminder, a change through a class reference, rounded cents, a merge that keeps the latest value, milliseconds divided by 1000).",
+      "skill_paths": [
+        "skills/tenet-correctness/SKILL.md"
       ],
       "files": [],
       "assertions": []

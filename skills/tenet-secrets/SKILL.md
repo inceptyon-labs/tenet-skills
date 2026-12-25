@@ -9,7 +9,7 @@ allowed-tools: Bash Read Grep Glob Write
 
 # Tenet Secrets
 
-> Detects hardcoded secrets, committed credential files, and weak secret generation patterns across the codebase and git history.
+> Detects hardcoded secrets, and committed credential files across the codebase and git history.
 
 ## Purpose
 
@@ -26,7 +26,9 @@ Whatever the model, follow these shared protocols:
   private secret (not a placeholder, fixture, example, or publishable key) and mask its value.
 - **`shared/security-calibration.md`** — the publishable / private key distinction (see the
   "Publishable / public-by-design keys" pairs). Do not flag public keys as critical.
-- **`shared/suppressions.md`** — honor `tenet-ignore` comments and `[suppressions]` config.
+- **`shared/suppressions.md`** — honor both mechanisms; set `suppressed` and `suppressed_reason`.
+- **`shared/ownership.md`** — this dimension reports every hardcoded credential, whatever file it is
+  in. Default logins such as `admin`/`changeme` belong to `tenet-security`.
 
 ## Language Support Matrix
 
@@ -41,9 +43,9 @@ support:
 | File | Required | Notes |
 |---|---|---|
 | `.healthcheck/toolchain/gitleaks.json` | **Yes** (fail if missing) | Primary signal — most comprehensive secret detection |
-| `.healthcheck/toolchain/trufflehog.json` | No (secondary signal) | Complements gitleaks with entropy-based detection |
-| `.healthcheck/toolchain/trivy.json` | No (secondary signal) | Catches secrets in container images and IaC |
-| `.healthcheck/toolchain/language-census.json` | Yes | Determines repo scope |
+| `.healthcheck/toolchain/trufflehog.json` | No (secondary signal) | Provider-specific detectors; `extra.verified` marks a credential that was confirmed live |
+| `.healthcheck/toolchain/trivy.json` | No (secondary signal) | Findings with `category: "secret"` |
+| `.healthcheck/toolchain/language-census.json` | No (count file extensions instead) | Determines repo scope |
 
 **If `gitleaks.json` is missing, the skill MUST fail with an actionable error:**
 
@@ -89,7 +91,7 @@ fi
 # Trivy (optional — secrets subset)
 TRIVY=".healthcheck/toolchain/trivy.json"
 if [ -f "$TRIVY" ]; then
-  TRIVY_SECRETS=$(jq '[.findings[] | select(.category == "secrets")] // []' "$TRIVY" 2>/dev/null || echo "[]")
+  TRIVY_SECRETS=$(jq '[(.findings // [])[] | select(.category == "secret")]' "$TRIVY" 2>/dev/null || echo "[]")
   echo "Loaded $(echo "$TRIVY_SECRETS" | jq 'length') secret findings from trivy"
 else
   TRIVY_SECRETS="[]"
@@ -98,16 +100,13 @@ fi
 
 # Language census
 CENSUS=".healthcheck/toolchain/language-census.json"
-if [ ! -f "$CENSUS" ]; then
-  echo "ERROR: language-census.json is missing — cannot determine repo scope"
-  exit 1
-fi
+[ -f "$CENSUS" ] || git ls-files | sed -n 's/.*\.\([A-Za-z0-9]*\)$/\1/p' | sort | uniq -c | sort -rn | head -20   # skill run on its own: list the languages here
 ```
 
 ### Step 3: Ingest Gitleaks Findings
 
 For each gitleaks finding:
-1. Map the gitleaks `RuleID` to a Tenet finding type (see Rubric below)
+1. Map its `rule_id` to a rule in `rubric.md`, and check `extra.in_head` (Step 8 handles `false`)
 2. Determine severity:
    - **All confirmed secrets** → `critical` (this is the cardinal rule)
    - **Possible false positives** (e.g., example values, placeholder strings, `xxx`/`changeme`, obviously synthetic test tokens) → read the surrounding code; if it is not a real secret, drop it (no finding). If it is real, it is `critical`. There is no in-between severity for "maybe a secret"
@@ -119,7 +118,8 @@ For each gitleaks finding:
 
 For each trufflehog finding NOT already covered by gitleaks:
 1. Map to a Tenet finding type
-2. Set severity to `critical` for confirmed secrets
+2. Set severity to `critical` for confirmed secrets. `extra.verified: true` means the credential is
+   live: say so in the title
 3. Set `confidence: "deterministic"`
 4. Generate a `fix_prompt`
 
@@ -133,7 +133,8 @@ For each trivy secret finding NOT already covered by gitleaks or trufflehog:
 
 ### Step 6: Regex Scan for Common Secret Formats
 
-Even with gitleaks, some patterns benefit from explicit scanning. Search all committed files (`git ls-files`) for:
+Gitleaks misses several common formats, database URLs among them, so always run these searches. They
+cover tracked files.
 
 #### AWS Keys
 
@@ -141,21 +142,21 @@ Even with gitleaks, some patterns benefit from explicit scanning. Search all com
 # AWS Access Key ID (starts with AKIA)
 git grep -nP "AKIA[0-9A-Z]{16}"
 # AWS Secret Access Key (40-char base64)
-git grep -nP "(aws_secret_access_key|AWS_SECRET_ACCESS_KEY)\s*[:=]\s*['\"]?[A-Za-z0-9/+=]{40}"
+git grep -nP "(?i)secret_?access_?key['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9/+=]{40}"
 ```
 
 #### GitHub Tokens
 
 ```bash
-# GitHub personal access tokens (classic and fine-grained)
-git grep -nP "(ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|gho_[A-Za-z0-9]{36}|ghs_[A-Za-z0-9]{36}|ghr_[A-Za-z0-9]{36})"
+# Personal access tokens (classic and fine-grained), OAuth, refresh and app installation tokens
+git grep -nP "gh[pour]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|ghs_[A-Za-z0-9._-]{36,}"
 ```
 
 #### Generic API Keys and Tokens
 
 ```bash
-# API keys in assignment or config
-git grep -nP "(api[_-]?key|api[_-]?secret|api[_-]?token)\s*[:=]\s*['\"][A-Za-z0-9_\-]{20,}"
+# API keys in assignment or config: any quoted value, or an unquoted value that contains a digit
+git grep -nP "(?i)(api[_-]?(key|secret|token)|client[_-]?secret|(access|auth)[_-]?token)['\"]?(\s*:\s*[&\w]+)?\s*(=>|[:=]{1,2})\s*(['\"][\w-]{20,}|(?=[\w-]*\d)[\w-]{20,})"
 # Bearer tokens hardcoded
 git grep -nP "Bearer\s+[A-Za-z0-9_\-\.]{20,}"
 ```
@@ -163,38 +164,56 @@ git grep -nP "Bearer\s+[A-Za-z0-9_\-\.]{20,}"
 #### Database Connection Strings with Passwords
 
 ```bash
-# PostgreSQL / MySQL / MongoDB connection strings
-git grep -nP "(postgres|mysql|mongodb)://[^:]+:[^@]+@"
+# PostgreSQL / MySQL / MongoDB / message-broker URLs, without localhost, placeholders and ${VAR} passwords
+git grep -nP "(?i)\b(postgres(ql)?|mysql2?|mariadb|mongodb|mssql|amqps?)(\+\w+)?://[^:@\s/]*:(?![\$<{%*]|(password|passwd|pass|changeme|x{3,})@)[^@\s]+@(?!localhost|127\.0\.0\.1|host\b)"
 # Redis with password
-git grep -nP "redis://:[^@]+@"
+git grep -nP "(?i)\brediss?://[^:@\s/]*:(?![\$<{%*]|(password|passwd|pass|changeme|x{3,})@)[^@\s]+@(?!localhost|127\.0\.0\.1|host\b)"
 ```
 
 #### Private Keys
 
 ```bash
 # PEM-encoded private keys
-git grep -lP -e "-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----"
+git grep -lP -e "-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"
+# Key stores
+git ls-files -- '*.p12' '*.pfx' '*.jks' '*.keystore' ':!*debug.keystore'
 ```
 
-#### JWT Secrets
+#### JWT and Session Secrets
 
 ```bash
-# JWT secret in config
-git grep -nP "(jwt[_-]?secret|JWT_SECRET|jwt[_-]?key)\s*[:=]\s*['\"][^'\"]{8,}"
+# JWT, session, cookie or auth secret: any quoted value, or an unquoted value that contains a digit
+git grep -nP "(?i)((jwt|session|cookie|auth)[_-]?secret|jwt[_-]?(signing[_-]?)?key)['\"]?(\s*:\s*[&\w]+)?\s*[:=]{1,2}\s*(['\"][^'\"\s]{8,}|(?=[^\s'\"]*\d)[^\s'\"\$(<{.]{8,})"
 ```
 
-#### Slack/Stripe/SendGrid/Twilio Tokens
+#### Provider Tokens
 
 ```bash
 # Slack
-git grep -nP "xox[baprs]-[A-Za-z0-9\-]{10,}"
-# Stripe
-git grep -nP "(sk_live|rk_live)_[A-Za-z0-9]{20,}"
+git grep -nP "(xox[baprs]|xapp)-[A-Za-z0-9\-]{10,}"
+# Stripe secret keys, restricted keys and webhook signing secrets
+git grep -nP "(sk_live|rk_live)_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9+/=]{24,}"
 # SendGrid
 git grep -nP "SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}"
-# Twilio
-git grep -nP "SK[0-9a-fA-F]{32}"
+# Twilio auth token or API key secret (the AC… and SK… values are identifiers, not secrets)
+git grep -nP "(?i)twilio\w*(token|secret)['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9]{32}\b"
+# Azure storage account key
+git grep -nP "AccountKey=[A-Za-z0-9+/]{60,}"
+# Cloudflare, Supabase, Neon, Anthropic, OpenAI, npm, Resend
+git grep -nP "\bcf(ut|at|k|ast)_[A-Za-z0-9]{40,}|\bsb_secret_[A-Za-z0-9_-]{20,}|\bnapi_[A-Za-z0-9]{40,}|\bsk-(ant|proj)-[A-Za-z0-9_-]{20,}|\bnpm_[A-Za-z0-9]{36}\b|\bre_[A-Za-z0-9]{8}_[A-Za-z0-9]{24}\b"
 ```
+
+#### Secrets Exposed to the Browser
+
+Build tools copy every variable with one of these prefixes into the client bundle, so the secret leaks
+even when its value is stored safely:
+
+```bash
+git grep -nP "\b(VITE|NEXT_PUBLIC|NUXT_PUBLIC|EXPO_PUBLIC|REACT_APP|PUBLIC)_\w*(SECRET|TOKEN|PASSWORD|PRIVATE|SERVICE_ROLE|API_KEY)\w*"
+```
+
+Read what the variable is used for. A key its vendor publishes for client use (list below) is not a
+finding. Anything else is `critical` (SEC-PUBENV-001): move the call behind a server route.
 
 For each regex match:
 1. Check if it was already found by gitleaks/trufflehog — skip if so
@@ -213,81 +232,72 @@ positive that trains the reader to ignore the report. These are safe (skip, or `
 - **Firebase web config** — `apiKey`, `authDomain`, `projectId`, etc. (security is in Firebase
   rules, not the key)
 - **Stripe publishable key** — `pk_live_…` / `pk_test_…` (flag the SECRET `sk_live_…`)
-- **Supabase `anon` public key** (flag the `service_role` key)
+- **Supabase `anon` and `sb_publishable_…` keys** (flag `service_role` and `sb_secret_…`)
 - **Mapbox `pk.…`, Google Maps browser key, Sentry public DSN, PostHog/Segment/Amplitude
   public write keys**
 
 Still flag the private counterparts as critical: `sk_live_…`, Supabase `service_role`,
-Firebase Admin SDK service-account JSON / private key, any `*_SECRET`, any `*_PRIVATE_KEY`.
-When unsure whether a public-looking key is truly publishable, emit `minor` with a note to
-confirm — never `critical`. See `shared/security-calibration.md`.
+Firebase Admin SDK service-account JSON / private key, a Google key used to call the Gemini API, any
+`*_SECRET`, any `*_PRIVATE_KEY`. When unsure whether a key is publishable, look up what the vendor says
+about client-side use, then report it as `critical` or not at all. See `shared/security-calibration.md`.
 
-### Step 7: Check .gitignore for .env
+### Step 7: Check env files
 
 ```bash
-# Check if .env is gitignored
-if ! grep -qE "^\.env$|^\.env\." .gitignore 2>/dev/null; then
-  echo "WARN: .env not in .gitignore"
-fi
-
-# Check if .env files are actually committed
-git ls-files | grep -E "^\.env$|^\.env\.|\.env\.local|\.env\.production|\.env\.staging"
+# Prints each file that git would accept (ignores your personal global ignore file)
+for f in .env .env.local .env.production.local .dev.vars; do
+  git -c core.excludesFile=/dev/null check-ignore -q --no-index "$f" || echo "not ignored: $f"
+done
 ```
 
-If `.env` files are committed to git:
-- `.env` with real secrets → `critical`
-- `.env.example` or `.env.template` with placeholder values → `info`
-- `.env.test` or `.env.development` with non-secret values → `minor`
-- `.env.production` or `.env.staging` with any values → `critical`
-- `.env` not in `.gitignore` (even if no .env file committed yet) → `major`
+`.env` not ignored → `major`. `.dev.vars` not ignored counts only in a repo with a Wrangler config. In a
+monorepo also test an app folder (`apps/web/.env`), because a pattern such as `/.env` covers the root
+only. Report one finding per repo, not one per file name.
 
-### Step 8: Scan Git History (Conditional)
-
-Only scan git history if the repo is small enough to complete in reasonable time:
+List the env files that are tracked, and the variables in them with masked values:
 
 ```bash
-# Count total commits
-COMMIT_COUNT=$(git rev-list --count HEAD 2>/dev/null || echo "0")
+git ls-files -z -- ':(glob)**/.env*' ':(glob)**/.dev.vars*' ':!*.example' ':!*.template' ':!*.sample' |
+while IFS= read -r -d '' f; do
+  echo "== $f"
+  # a value under 12 characters is masked completely, a longer one after its first 4
+  sed -nE -e 's/^([[:space:]#]*(export +)?[A-Za-z_][A-Za-z0-9_]*)=.{1,11}$/\1=****/p' -e t \
+    -e 's/^([[:space:]#]*(export +)?[A-Za-z_][A-Za-z0-9_]*)=([^=].{0,3}).*/\1=\3****/p' "$f"
+done
+```
 
-if [ "$COMMIT_COUNT" -lt 500 ]; then
-  # Scan for secrets that were committed and then removed
-  # Use gitleaks in git-log mode if available
-  if command -v gitleaks &>/dev/null; then
-    gitleaks detect --source=. --log-opts="--all" --report-format=json --report-path=- 2>/dev/null
-  fi
-fi
+Judge each file by its content, not by its name:
+- Contains a private secret → `critical` (SEC-ENV-001), one finding per file
+- Contains only browser-public values (`VITE_API_URL`, a publishable key), feature flags or ports → no
+  finding, also for `.env.production`
+- Contains no secret but shows internal hostnames or service names → `minor` (SEC-ENV-003)
+- `.env.example`, `.env.template` and `.env.sample` with placeholders are the expected pattern → no
+  finding
+
+### Step 8: Interpret History Findings
+
+The toolchain's gitleaks pass already covers every branch and all history. Do not run gitleaks again.
+List what is no longer present at HEAD:
+
+```bash
+jq -r '(.findings // [])[] | select(.extra.in_head == false) | [.rule_id, .file, .line, .extra.commit] | @tsv' .healthcheck/toolchain/gitleaks.json
 ```
 
 For secrets found only in git history (not in current HEAD):
-- Severity: `critical` (secrets in history are still exploitable until rotated)
+- Severity: `critical` (secrets in history are still exploitable until rotated), rule SEC-HIST-001
+- Name the commit (`extra.commit`) in the description. The same secret in several commits is one finding
+- If the same secret is also present at HEAD, report only the HEAD finding
 - The `fix_prompt` must include rotation instructions AND history cleanup guidance
 
-### Step 9: Detect Weak Secret Generation
-
-```bash
-# Math.random used for tokens/secrets/IDs
-git grep -nP "Math\.random\(\)" -- '*.ts' '*.js' '*.tsx' '*.jsx'
-# Python random for tokens
-git grep -nP "random\.(choice|randint|random|sample)\(" -- '*.py'
-# Go math/rand for tokens
-git grep -nP "math/rand" -- '*.go'
-```
-
-For each match:
-1. Check if the random value is used for security purposes (token generation, session IDs, password reset codes, API keys, nonces)
-2. Skip if used for UI, testing, shuffling, or non-security purposes
-3. Severity: `major` for security-context usage, skip for non-security usage
-4. Set `confidence: "heuristic"`
-
-### Step 10: Verify & Apply Suppressions
+### Step 9: Verify & Apply Suppressions
 
 Per `shared/verification.md`, confirm each candidate secret before it enters the report: open
 the file, confirm it is a real private secret (not a placeholder/fixture/example/publishable
-key), and **mask the value** (first 4 chars + `****`). Then per `shared/suppressions.md`, demote
-any finding matched by a `tenet-ignore` comment or `[suppressions]` config to `info` with the
-stated reason, and track `metrics.suppressed_count`. Never suppress silently.
+key), and **mask the value** (first 4 characters + `****`, or only `****` when it is shorter than 12 characters). Then per `shared/suppressions.md`, demote
+any finding matched by a `tenet-ignore` comment or `[suppressions]` config to `info`, set `suppressed`
+and `suppressed_reason`, and track `metrics.suppressed_count`. Never suppress silently.
 
-### Step 11: Score Calculation
+### Step 10: Score Calculation
 
 Apply the standard scoring formula from `shared/severity.md`:
 
@@ -300,16 +310,16 @@ Info findings do NOT affect the score.
 
 **Note:** Because every confirmed hardcoded secret is `critical`, even a single real secret drops the score by 5 points. Three confirmed secrets puts the score at 85 or lower. This is intentional — secrets in VCS are among the highest-risk findings.
 
-### Step 12: Write Report
+### Step 11: Write Report
 
 Write the dimension report to `.healthcheck/reports/secrets.json`:
 
 ```json
 {
   "key": "secrets",
-  "score": 85,
+  "score": 83,
   "weight": 1.5,
-  "skill_version": "1.1.0",
+  "skill_version": "1.2.0",
   "applicable": true,
   "notes": "Found 3 critical hardcoded secrets (2 AWS keys, 1 database password), 1 major .gitignore gap, and 1 minor .env.development commit. Gitleaks detected 2 of 3 secrets; regex scan found 1 additional.",
   "metrics": {
@@ -322,43 +332,58 @@ Write the dimension report to `.healthcheck/reports/secrets.json`:
     "category_breakdown": {
       "aws_keys": 2,
       "db_passwords": 1,
-      "env_files": 1,
-      "weak_random": 1
+      "env_files": 2
     },
+    "suppressed_count": 0,
     "git_history_scanned": true,
     "history_only_secrets": 0
   },
-  "findings": [ ... ]
+  "checks": [
+    { "name": "Secrets at HEAD and in history", "status": "failed", "count": 2, "tool": "gitleaks", "description": "2 AWS keys in one source file" },
+    { "name": "Connection strings", "status": "failed", "count": 1, "description": "1 database URL with a password" },
+    { "name": "Env files", "status": "failed", "count": 2, "description": ".env is not ignored; .env.development is tracked" },
+    { "name": "Browser-exposed variables", "status": "passed", "count": 0, "description": "No private key behind a public prefix" }
+  ],
+  "findings": [
+    {
+      "rule_id": "SEC-DB-001",
+      "dimension": "secrets",
+      "severity": "critical",
+      "title": "Database password in connection string",
+      "description": "The production database URL, including its password (masked), is hardcoded.",
+      "file": "src/config/database.ts",
+      "line": 5,
+      "confidence": "heuristic",
+      "fix_prompt": "# Fix: Database password in connection string\n..."
+    }
+  ]
 }
 ```
 
+The sample shows one finding; list all of them, each with the `rule_id` from `rubric.md`.
+
 ## Finding Severity Guide
 
-| Category | Pattern | Severity |
-|---|---|---|
-| Hardcoded AWS key (AKIA...) | Any committed file | critical |
-| Hardcoded AWS secret | Any committed file | critical |
-| GitHub personal access token | Any committed file | critical |
-| Stripe live secret key | Any committed file | critical |
-| Generic API key (production-looking) | Any committed file | critical |
-| Database connection string with password | Any committed file | critical |
-| Private key (PEM) | Any committed file | critical |
-| JWT secret in code/config | Any committed file | critical |
-| Slack bot/user token | Any committed file | critical |
-| SendGrid API key | Any committed file | critical |
-| Twilio auth token | Any committed file | critical |
-| Bearer token hardcoded | Any committed file | critical |
-| Secret in git history (removed from HEAD) | Git log | critical |
-| `.env.production` or `.env.staging` committed | Git tracked files | critical |
-| `.env` committed with real secrets | Git tracked files | critical |
-| Default credential in config | `password: admin` | critical |
-| `.env` not in `.gitignore` | .gitignore check | major |
-| `Math.random()` for security tokens | Token/session/nonce generation | major |
-| `random.random()` for security purposes | Python token generation | major |
-| `math/rand` for security purposes | Go token generation | major |
-| `.env.development` committed | Git tracked files | minor |
-| `.env.test` committed with non-secrets | Git tracked files | minor |
-| `.env.example` with placeholder values | Git tracked files | info |
+| Rule | Category | Pattern | Severity |
+|---|---|---|---|
+| SEC-AWS-001 | Hardcoded AWS key (AKIA...) | Any committed file | critical |
+| SEC-AWS-002 | Hardcoded AWS secret | Any committed file | critical |
+| SEC-GCP-001, SEC-AZURE-001 | Google service-account key, Azure storage key | Any committed file | critical |
+| SEC-GH-001 | GitHub token | Any committed file | critical |
+| SEC-STRIPE-001 | Stripe live secret key or webhook secret | Any committed file | critical |
+| SEC-APIKEY-001 | API key or provider token (production-looking) | Any committed file | critical |
+| SEC-DB-001, SEC-DB-002 | Connection string with password | Any committed file | critical |
+| SEC-KEY-001, SEC-KEY-002 | Private key (PEM) or key store | Any committed file | critical |
+| SEC-JWT-001 | JWT or session secret in code/config | Any committed file | critical |
+| SEC-SLACK-001 | Slack token | Any committed file | critical |
+| SEC-SG-001 | SendGrid API key | Any committed file | critical |
+| SEC-TWILIO-001 | Twilio auth token or API key secret | Any committed file | critical |
+| SEC-BEARER-001 | Bearer token hardcoded | Any committed file | critical |
+| SEC-PUBENV-001 | Private key behind a browser-public prefix | `VITE_`, `NEXT_PUBLIC_`, `PUBLIC_`, `EXPO_PUBLIC_` | critical |
+| SEC-HIST-001 | Secret in git history (removed from HEAD) | gitleaks `in_head: false` | critical |
+| SEC-ENV-001 | Env file with real secrets | Git tracked files | critical |
+| SEC-ENV-002 | `.env` not ignored | `git check-ignore` | major |
+| SEC-ENV-003 | Env file without secrets that shows internal names | Git tracked files | minor |
 
 ## Confidence Tiers per Detection Method
 
@@ -368,7 +393,7 @@ Write the dimension report to `.healthcheck/reports/secrets.json`:
 | TruffleHog match | `deterministic` |
 | Trivy match | `deterministic` |
 | Regex pattern match | `heuristic` |
-| Git history scan | `deterministic` (gitleaks) or `heuristic` (grep) |
+| Git history finding (gitleaks, `in_head: false`) | `deterministic` |
 
 ## Output
 
@@ -378,17 +403,17 @@ Write the dimension report to `.healthcheck/reports/secrets.json`:
 
 - **Gitleaks is REQUIRED.** Do not produce a report without gitleaks output. Fail with an actionable error message.
 - **Cardinal rule:** Any hardcoded production-looking PRIVATE secret is ALWAYS `critical`. No exceptions, no demotions.
-- **Publishable keys are not secrets.** Firebase web config, Stripe `pk_`, Supabase `anon`, Mapbox `pk.`, public DSNs, and browser map keys are safe by design — never flag them critical (see `shared/security-calibration.md`). Flag their private counterparts.
-- ALWAYS honor `tenet-ignore` comments and `[suppressions]` config (Step 10).
-- NEVER include the actual secret value in the finding `description`, `title`, or `fix_prompt`. Redact to first 4 characters + `****` (e.g., `AKIA****`, `ghp_X****`). The `snippet` field may show surrounding code but MUST mask the secret value.
+- **Publishable keys are not secrets.** Firebase web config, Stripe `pk_`, Supabase `anon` and `sb_publishable_`, Mapbox `pk.`, public DSNs, and browser map keys are safe by design — never flag them critical (see `shared/security-calibration.md`). Flag their private counterparts.
+- ALWAYS honor `tenet-ignore` comments and `[suppressions]` config (Step 9).
+- NEVER include the actual secret value in the finding `description`, `title`, or `fix_prompt`. Redact to the first 4 characters + `****` (`AKIA****`, `ghp_****`), or to `****` alone when the value is shorter than 12 characters. The `snippet` field may show surrounding code but MUST mask the secret value.
 - NEVER flag known test/example values: `AKIAIOSFODNN7EXAMPLE` (AWS docs example), `your-api-key-here`, `CHANGEME`, `xxx`, `TODO`, `<token>`.
 - ALWAYS check if a secret-looking string is in a test fixture or documentation before flagging.
-- ALWAYS verify .env files are actually committed (present in `git ls-files`) before flagging — unstaged .env files are not findings.
+- ALWAYS verify .env files are actually committed (present in `git ls-files`) before flagging — untracked .env files are not findings.
 - Scoring math is pure arithmetic — no LLM judgment in the formula.
 - Every finding MUST include a `fix_prompt` following the template in `shared/fix_prompt_template.md`.
 - Grep-based findings MUST have `confidence: "heuristic"`.
 - If gitleaks and regex both detect the same secret, keep the gitleaks finding (higher confidence) and drop the duplicate.
-- Git history scanning is best-effort — skip if repo has > 500 commits to avoid timeout.
+- NEVER start a second history scan; Step 8 reads the toolchain's result.
 - The `fix_prompt` for every secret finding MUST include rotation instructions, not just removal.
 
 ## fix_prompt Examples
@@ -440,10 +465,10 @@ const s3 = new S3Client({
 - If the application requires explicit credentials in development, use `.env` with `dotenv`
 
 ## Verification
-- Run: `grep -rn "AKIA" src/` — should return zero results
-- Run: `grep -rn "aws_secret_access_key\|secretAccessKey" src/` — should return zero hardcoded values
+- Run: `git grep -n "AKIA"` — should return zero results
+- Run: `git grep -niE "aws_secret_access_key|secretAccessKey"` — should return zero hardcoded values
 - Confirm the old AWS key has been deactivated in IAM console
-- Run: `npm test` to verify S3 operations still work with env-based credentials
+- Run the project's test command to verify S3 operations still work with env-based credentials
 ```
 
 ### Example 2: Committed .env File
@@ -494,53 +519,8 @@ API_SECRET=****REDACTED
 
 ## Verification
 - Run: `git ls-files | grep "^\.env$"` — should return nothing
-- Run: `grep -q "^\.env$" .gitignore` — should succeed
+- Run: `git check-ignore --no-index .env` — should print `.env`
 - Confirm `.env.example` exists with placeholder values
 - Confirm the old database password has been changed
-- Run: `npm test` (or equivalent) to confirm app works with new credentials
-```
-
-### Example 3: Math.random for Token Generation
-
-```
-# Fix: Math.random() used for password reset token generation
-
-## Context
-Password reset tokens are generated using `Math.random()`, which is not a cryptographically secure PRNG. An attacker who knows the approximate time of token generation can predict the token value and take over accounts.
-
-## Location
-- File: src/auth/reset-password.ts
-- Line: 14
-- Dimension: secrets / major
-
-## Current behavior
-```typescript
-function generateResetToken(): string {
-  return Math.random().toString(36).substring(2, 15) +
-         Math.random().toString(36).substring(2, 15);
-}
-```
-
-## Required change
-Replace `Math.random()` with `crypto.randomBytes()` from Node.js built-in crypto module:
-
-```typescript
-import { randomBytes } from 'crypto';
-
-function generateResetToken(): string {
-  return randomBytes(32).toString('hex');
-}
-```
-
-This produces a 64-character hex string (256 bits of entropy) using a cryptographically secure random number generator.
-
-## Constraints
-- Do not change the function signature or how the token is stored/consumed
-- If existing tokens in the database have a max-length column, ensure 64 hex chars fit (most token columns are varchar(255))
-- Do not invalidate existing outstanding reset tokens — they will expire naturally
-
-## Verification
-- Run: `npm test -- --grep "reset"`
-- Run: `grep -rn "Math.random" src/auth/` — should return zero results
-- Verify token format: `node -e "const { randomBytes } = require('crypto'); console.log(randomBytes(32).toString('hex'))"` should print a 64-char hex string
+- Run the project's test command to confirm the app works with the new credentials
 ```

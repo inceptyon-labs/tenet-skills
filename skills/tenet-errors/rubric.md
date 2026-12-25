@@ -10,44 +10,43 @@ This dimension consumes findings from:
 
 | Tool | File | Rules Used |
 |------|------|------------|
-| Semgrep | `.healthcheck/toolchain/semgrep.json` | `category == "errors"` or rule IDs matching `empty-catch`, `broad-except`, `unhandled-promise` |
+| Semgrep | `.healthcheck/toolchain/semgrep.json` | `category` `correctness` or `best-practice`, with a rule ID or message about error handling (`catch`, `except`, `unhandled`, `promise`, `swallow`) |
 | ESLint | `.healthcheck/toolchain/eslint.json` | `no-empty`, `no-unused-vars` (catch clauses), `@typescript-eslint/no-floating-promises`, `no-async-promise-executor`, `@typescript-eslint/no-misused-promises` |
 
 Toolchain findings are imported with `confidence: "deterministic"` and deduplicated against grep-based findings.
 
 ## Findings
 
-### critical
-
-| ID | Title | Condition | Confidence |
-|----|-------|-----------|------------|
-| ER-C01 | Global error handler swallows errors silently | Top-level Express error middleware, Django middleware, or process-level handler catches errors and does nothing (no logging, no response, no rethrow) | native |
-| ER-C02 | Production error tracking disabled | Error tracking service (Sentry, Datadog, Bugsnag) is imported but initialized with `enabled: false` or `dsn: ''` in production config | native |
+The letter in an ID is part of its name. The severity is the heading the rule is listed under.
 
 ### major
 
 | ID | Title | Condition | Confidence |
 |----|-------|-----------|------------|
-| ER-M01 | Empty catch block in production code | A catch/except block with no body, only `pass`, only whitespace/comments, or only a bare `return` | native |
-| ER-M02 | Unhandled Promise rejection in request handler | An async function called without `await` and without `.catch()` in an HTTP request handler or critical code path | native |
-| ER-M03 | Missing error boundary in React application | A React application with route components but no `ErrorBoundary`, `componentDidCatch`, or `getDerivedStateFromError` anywhere in the component tree | native |
+| ER-C01 | Global error handler swallows errors silently | Express error middleware, Hono `onError`, SvelteKit `handleError`, Django middleware, or a process-level handler catches errors and does nothing (no logging, no response, no rethrow) | native |
+| ER-C02 | Production error tracking disabled | Error tracking service (Sentry, Datadog, Bugsnag) is imported but initialized with `enabled: false` or `dsn: ''` in production config | native |
+| ER-M01 | Empty catch block in production code | A catch/except block with no body, only `pass`, only whitespace or a comment that gives no reason, or only a bare `return` | native |
+| ER-M02 | Unhandled Promise in request handler | An async function called without `await` and without `.catch()` in an HTTP request handler or critical code path; on Cloudflare Workers, any promise neither awaited nor passed to `waitUntil()` | native |
+| ER-M03 | Missing error boundary in React application | A React application with route components but no error boundary of any kind, including Next.js `error.tsx`, React Router `errorElement` and TanStack Router `errorComponent` | native |
 | ER-M04 | Stream/EventEmitter without error handler | A Node.js stream or EventEmitter created without an `'error'` event listener, risking uncaught exception on error emission | native |
 | ER-M05 | Network call without timeout | `fetch()`, `axios`, `http.request`, or `requests.get` called without timeout configuration in a request handler or critical path | native |
-| ER-M06 | Async iteration without error handling | `for await...of` loop without surrounding try/catch, or async generator consumed without error handling | native |
-| ER-M07 | Database query without error handling | Database query call (ORM or raw SQL) without try/catch or .catch(), risking unhandled rejection on query failure | native |
+| ER-M07 | Rejection that reaches no handler | An awaited call with no try/catch in an async Express 4 handler, timer or event callback. Not a finding where the framework forwards it to a global handler (Express 5, Hono, SvelteKit) | native |
+| ER-M08 | Discarded failure of a write | Swift `try?` or an unawaited throwing `Task`, Rust `let _ =` or `.ok();`, Dart `unawaited()`, on a save, delete or upload whose failure matters | heuristic |
+| ER-M09 | Crash on runtime input | Swift `try!`, Rust `unwrap()`/`expect()` on a file, request, argument or response, outside test code | heuristic |
 
 ### minor
 
 | ID | Title | Condition | Confidence |
 |----|-------|-----------|------------|
-| ER-m01 | Catch-and-ignore pattern | Catch block logs with `console.log` (not `console.error` or proper logger), returns a default without logging, or sets a flag without preserving error details | native |
-| ER-m02 | Overly broad catch in application code | Catch block catches `Exception` (Python), `Throwable` (Java), or untyped error (JS/TS) in non-middleware application code | native |
+| ER-m01 | Catch-and-ignore pattern | Catch block returns a default without logging, sets a flag without preserving error details, or logs and lets the code after it report success | native |
+| ER-m02 | Overly broad catch in application code | A handler for one expected error treats every other error the same way, with no type check, rethrow or report. A plain JS/TS `catch (e)` is not a finding by itself | native |
 | ER-m03 | Inconsistent error types | Project defines custom error classes but some code paths throw raw strings, plain objects, or generic `Error` instead | native |
-| ER-m04 | console.log used for error logging | Error paths use `console.log` instead of `console.error`, a structured logger, or an error tracking service | heuristic |
 | ER-m05 | Network call without timeout in background code | `fetch()`, `axios`, etc. without timeout in background jobs, cron tasks, or non-critical paths | native |
 | ER-m06 | Unhandled Promise in fire-and-forget context | Floating Promise in non-critical code (event emission, analytics, cache warming) | native |
 | ER-m07 | Partial error boundary coverage | Error boundaries exist but do not cover all major routes or high-risk components (data tables, charts, third-party widgets) | native |
-| ER-m08 | Ignored Go error return | Go code assigns error return to `_` or does not check `err` after a function call that returns an error | tree_sitter |
+| ER-m08 | Ignored Go error return | Go code assigns error return to `_` or does not check `err` after a function call that returns an error | heuristic |
+| ER-M06 | Async iteration without error handling | A `for await...of` loop or async generator whose rejection neither the function nor its callers handle | native |
+| ER-m09 | Flutter error reporter wired to one hook | Errors are reported from `FlutterError.onError` or `PlatformDispatcher.instance.onError`, not both, and `runApp` is not inside `runZonedGuarded` | heuristic |
 
 ### info
 
@@ -55,10 +54,8 @@ Toolchain findings are imported with `confidence: "deterministic"` and deduplica
 |----|-------|-----------|------------|
 | ER-i01 | No custom error classes | Project throws only generic `Error` objects with no custom subclasses for domain-specific errors | heuristic |
 | ER-i02 | No global error tracking service | No Sentry, Datadog, Bugsnag, or similar error tracking service detected in dependencies | deterministic |
-| ER-i03 | Intentional catch-and-discard with comment | Catch block is empty but contains an explanatory comment documenting why the error is safe to ignore | native |
-| ER-i04 | No global unhandled rejection handler | No `process.on('unhandledRejection')` or equivalent global handler detected | heuristic |
+| ER-i04 | No global unhandled rejection handler | A long-running Node server with no `process.on('unhandledRejection')` or equivalent | heuristic |
 | ER-i05 | Error boundary exists but uses generic fallback | Error boundary renders a generic fallback (empty div, "Something went wrong") without actionable information or retry mechanism | native |
-| ER-i06 | Consider using Result/Either type | Language supports monadic error handling (TypeScript with neverthrow/fp-ts, Rust Result, Go error) but code uses exceptions for control flow | heuristic |
 
 ## Scoring
 

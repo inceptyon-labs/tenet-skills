@@ -71,7 +71,7 @@ Scopes: `orchestrator`, `toolchain`, `security`, `complexity`, `solid`, `perform
 
 1. Fork the repo and create a branch from `main`
 2. Make your changes with clear commit messages
-3. Test the skill against at least one real project
+3. Run `python3 evals/test-searches.py`, and test the skill against at least one real project
 4. Open a PR — the template will prompt you for the details
 5. A maintainer will review within a few days
 
@@ -84,5 +84,7 @@ Use the [bug report template](.github/ISSUE_TEMPLATE/bug_report.md) for skill mi
 1. Create `skills/tenet-<name>/SKILL.md` following existing patterns
 2. Add `rubric.md` with severity examples
 3. Register the dimension in `shared/schema.json`
-4. Update the weights table in `README.md`
-5. Add a CHANGELOG entry under `[Unreleased]`
+4. Update the weights table in `README.md`, and add the defects it owns to `shared/ownership.md`
+5. Add a case to `evals/searches/<name>.json` for every search the skill runs, and run
+   `python3 evals/test-searches.py`
+6. Add a CHANGELOG entry under `[Unreleased]`

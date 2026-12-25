@@ -32,7 +32,9 @@ check.
 **Never hard-code a source directory.** Many repos have no root `src/` (`server/`, `client/src/`,
 `apps/*/`, `lib/`, `Sources/`). A search aimed at a directory that does not exist prints nothing,
 and nothing reads as "no findings". Select files by extension with a pathspec, as above. To leave
-out tests, add exclusions: `':!*.test.*' ':!*.spec.*' ':!**/__tests__/**'`. To list files, use
+out tests, add exclusions: `':!*.test.*' ':!*.spec.*' ':(exclude,glob)**/__tests__/**'
+':(exclude,glob)**/test/**' ':(exclude,glob)**/tests/**' ':!*Tests/*'`. The `glob` form matters: a plain
+`':!**/tests/**'` does not exclude a `tests/` folder at the repo root. To list files, use
 `git ls-files -- '<pathspec>'`, not `find .`, which walks `node_modules`.
 
 **List `.tsx` and `.jsx` explicitly.** The pathspec `'*.ts'` does not match `.tsx` files.
@@ -140,8 +142,9 @@ so findings discovered in Step 3 are not lost by Step 14:
 
 Append every candidate finding the moment you find it, with severity, `file:line`, and a
 one-line reason. At report time, promote worklog entries that survive the verification pass
-(see `shared/verification.md`) into the report `findings` array. Delete `.healthcheck/tmp/`
-scratch files when the scan completes — they are not part of the report.
+(see `shared/verification.md`) into the report `findings` array. When the scan completes,
+delete the `.healthcheck/tmp/{dimension}-*` files you wrote, and only those: other dimensions run at the
+same time and keep their scratch files in the same folder.
 
 ---
 

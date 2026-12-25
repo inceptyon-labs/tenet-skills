@@ -20,7 +20,7 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
 - **Description:** An AWS access key ID (prefix `AKIA`) is hardcoded in source code. This grants programmatic access to AWS services and must be rotated immediately.
-- **Detection:** Gitleaks rule `aws-access-key-id`, or regex `AKIA[0-9A-Z]{16}`.
+- **Detection:** Gitleaks rule `aws-access-token`, or regex `AKIA[0-9A-Z]{16}`.
 - **Example fix_prompt:**
   ```
   # Fix: Hardcoded AWS access key in S3 client
@@ -45,7 +45,7 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
   - Do not change S3 operation logic
 
   ## Verification
-  - Run: `grep -rn "AKIA" src/` — zero results
+  - Run: `git grep -n "AKIA"` — zero results
   - Confirm old key deactivated in IAM
   ```
 
@@ -54,14 +54,14 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
 - **Description:** An AWS secret access key is hardcoded in source code. Combined with the access key ID, this provides full programmatic access.
-- **Detection:** Gitleaks rule `aws-secret-access-key`, or regex pattern for 40-char base64 string in AWS context.
+- **Detection:** Regex for `aws_secret_access_key` or `secretAccessKey` assigned a 40-character value.
 
 ### SEC-GCP-001: Hardcoded GCP Service Account Key
 
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
 - **Description:** A Google Cloud service account key (JSON) is committed to the repository.
-- **Detection:** Gitleaks rule `gcp-service-account`, or JSON file with `"type": "service_account"`.
+- **Detection:** Gitleaks rule `private-key`, in a JSON file with `"type": "service_account"`.
 
 ### SEC-AZURE-001: Hardcoded Azure Storage Key
 
@@ -79,7 +79,7 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
 - **Description:** A GitHub personal access token, app token, or OAuth token is committed. These grant access to repositories, organizations, and GitHub APIs.
-- **Detection:** Gitleaks rule `github-pat`, or regex `ghp_[A-Za-z0-9]{36}`, `github_pat_[A-Za-z0-9_]{82}`, `gho_`, `ghs_`, `ghr_` prefixes.
+- **Detection:** Gitleaks rule `github-pat`, or regex `ghp_[A-Za-z0-9]{36}`, `github_pat_[A-Za-z0-9_]{82}`, `gho_`, `ghu_`, `ghr_`. App installation tokens (`ghs_`) can be about 520 characters long and contain dots: `ghs_[A-Za-z0-9._-]{36,}`.
 - **Example fix_prompt:**
   ```
   # Fix: GitHub PAT hardcoded in CI helper script
@@ -104,7 +104,7 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
   - Do not change script logic, only credential sourcing
 
   ## Verification
-  - Run: `grep -rn "ghp_\|github_pat_" .` — zero results
+  - Run: `git grep -nE "ghp_|github_pat_"` — zero results
   - Confirm the old token is revoked on GitHub
   ```
 
@@ -112,29 +112,29 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
-- **Description:** A Slack bot, user, or app token (prefix `xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `xoxs-`) is committed.
-- **Detection:** Gitleaks rule `slack-*-token`, or regex `xox[baprs]-[A-Za-z0-9\-]{10,}`.
+- **Description:** A Slack bot, user, or app token (prefix `xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `xoxs-`, `xapp-`) is committed.
+- **Detection:** Gitleaks rule `slack-*-token`, or regex `(xox[baprs]|xapp)-[A-Za-z0-9\-]{10,}`.
 
-### SEC-STRIPE-001: Hardcoded Stripe Live Key
+### SEC-STRIPE-001: Hardcoded Stripe Live Key or Webhook Secret
 
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
-- **Description:** A Stripe live secret key (`sk_live_`) or restricted key (`rk_live_`) is committed, granting access to live payment processing.
-- **Detection:** Gitleaks rule `stripe-api-key`, or regex `(sk_live|rk_live)_[A-Za-z0-9]{20,}`.
+- **Description:** A Stripe live secret key (`sk_live_`) or restricted key (`rk_live_`) is committed, granting access to live payment processing, or a webhook signing secret (`whsec_`), which lets anyone forge webhook events.
+- **Detection:** Gitleaks rule `stripe-access-token`, or regex `(sk_live|rk_live)_[A-Za-z0-9]{20,}`, `whsec_…`.
 
 ### SEC-SG-001: Hardcoded SendGrid API Key
 
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
 - **Description:** A SendGrid API key is committed, allowing unauthorized email sending.
-- **Detection:** Gitleaks rule `sendgrid-api-key`, or regex `SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}`.
+- **Detection:** Gitleaks rule `sendgrid-api-token`, or regex `SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}`.
 
 ### SEC-TWILIO-001: Hardcoded Twilio Auth Token
 
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
-- **Description:** A Twilio auth token or API key SID is committed, allowing unauthorized SMS/voice API usage.
-- **Detection:** Gitleaks rule `twilio-api-key`, or regex `SK[0-9a-fA-F]{32}`.
+- **Description:** A Twilio auth token or API key secret is committed, allowing unauthorized SMS/voice API usage. The account SID (`AC…`) and API key SID (`SK…`) are identifiers: without the token or secret next to them they are not a finding.
+- **Detection:** Regex for a `twilio…token` or `twilio…secret` name assigned a 32-character value. Gitleaks rule `twilio-api-key` matches the `SK…` identifier: look for the secret near it.
 
 ---
 
@@ -145,7 +145,7 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
 - **Description:** A generic API key or secret token is hardcoded in source code. The key value does not match known placeholder patterns and appears to be a real credential.
-- **Detection:** Gitleaks generic rules, or regex for `api_key`, `api_secret`, `api_token` assignments with 20+ character values.
+- **Detection:** Gitleaks generic rules, or regex for API key, client secret and access token names in any case style (`api_key`, `apiKey`, `API_KEY`) with 20+ character values. Also provider tokens without their own rule: Cloudflare (`cfut_`, `cfat_`, `cfk_`, `cfast_`), Supabase (`sb_secret_`), Neon (`napi_`), Anthropic (`sk-ant-`), OpenAI (`sk-proj-`), npm (`npm_`), Resend (`re_`).
 
 ### SEC-BEARER-001: Hardcoded Bearer Token
 
@@ -158,8 +158,15 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
-- **Description:** A JWT signing secret is hardcoded in source code. Anyone with access to the repository can forge valid JWTs.
-- **Detection:** Gitleaks rule `jwt-*`, or regex for `jwt_secret`, `JWT_SECRET`, `jwt_key` assignments.
+- **Description:** A JWT or session signing secret is hardcoded. Anyone with access to the repository can forge valid tokens or session cookies.
+- **Detection:** Regex for `jwtSecret`, `JWT_SECRET`, `jwt_key`, `SESSION_SECRET`, `AUTH_SECRET` assignments, quoted or in an env file.
+
+### SEC-PUBENV-001: Private Key Exposed Through a Public Env Prefix
+
+- **Severity:** critical
+- **Confidence:** heuristic
+- **Description:** A private key or token is read from a variable whose prefix makes the build tool copy it into the browser bundle. Every visitor can read it, even when the value is not in the repository.
+- **Detection:** `VITE_`, `NEXT_PUBLIC_`, `NUXT_PUBLIC_`, `EXPO_PUBLIC_`, `REACT_APP_` or `PUBLIC_` followed by a name with `SECRET`, `TOKEN`, `PASSWORD`, `PRIVATE`, `SERVICE_ROLE` or `API_KEY`. Not a finding when the vendor publishes the key for client use.
 
 ---
 
@@ -170,7 +177,7 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
 - **Description:** A database connection string containing an embedded password is committed. This grants direct database access to anyone with repo access.
-- **Detection:** Gitleaks rule `*-connection-string`, or regex for `postgres://`, `mysql://`, `mongodb://` with `user:password@` format.
+- **Detection:** Regex for `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, `mongodb://`, `mongodb+srv://`, `mssql://` and `amqp://` with `user:password@` format. Not a finding: localhost, a placeholder password, or an interpolated `${VAR}`.
 - **Example fix_prompt:**
   ```
   # Fix: Database password in connection string
@@ -197,8 +204,8 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
   - Ensure the app fails fast at startup if DATABASE_URL is missing
 
   ## Verification
-  - Run: `grep -rn "postgres://.*:.*@" src/` — zero results with real credentials
-  - Run: `npm test`
+  - Run: `git grep -nE "postgres(ql)?://[^:]+:[^@]+@"` — zero results with real credentials
+  - Run the project's test command
   ```
 
 ### SEC-DB-002: Redis Connection with Password
@@ -206,7 +213,7 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 - **Severity:** critical
 - **Confidence:** deterministic or heuristic
 - **Description:** A Redis connection URL with embedded password is committed.
-- **Detection:** Regex `redis://:[^@]+@`.
+- **Detection:** Regex for `redis://` and `rediss://` with `:password@` or `user:password@`.
 
 ---
 
@@ -216,15 +223,15 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic (grep)
-- **Description:** A PEM-encoded private key (RSA, EC, DSA, or OpenSSH) is committed to version control. This key must be considered compromised and replaced.
-- **Detection:** Gitleaks rule `private-key`, or regex `-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----`.
+- **Description:** A PEM-encoded private key (RSA, EC, DSA, OpenSSH, or PKCS#8) is committed to version control. This key must be considered compromised and replaced.
+- **Detection:** Gitleaks rule `private-key`, or regex `-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----`.
 
-### SEC-KEY-002: PKCS12/PFX File Committed
+### SEC-KEY-002: Key Store Committed (PKCS12/PFX/JKS)
 
 - **Severity:** critical
 - **Confidence:** heuristic
-- **Description:** A PKCS12/PFX certificate bundle (which may contain private keys) is committed.
-- **Detection:** File extension `.p12`, `.pfx` in `git ls-files`.
+- **Description:** A PKCS12/PFX certificate bundle or a Java/Android key store (which may contain private keys) is committed. The Android `debug.keystore` is not a finding.
+- **Detection:** File extension `.p12`, `.pfx`, `.jks`, `.keystore` in `git ls-files`.
 
 ---
 
@@ -234,15 +241,15 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 
 - **Severity:** critical
 - **Confidence:** heuristic
-- **Description:** A `.env` file containing real secrets is tracked by git. Secrets persist in git history even after the file is removed.
-- **Detection:** `git ls-files` includes `.env`, `.env.local`, `.env.production`, `.env.staging`.
+- **Description:** An env file containing real secrets is tracked by git. Secrets persist in git history even after the file is removed.
+- **Detection:** `git ls-files` includes a `.env*` or `.dev.vars*` file at any depth, and its content has a private secret. The file name alone is not a finding: `.env.production` with only `VITE_` URLs is safe, and example files with placeholders are the expected pattern.
 
 ### SEC-ENV-002: .env Not in .gitignore
 
 - **Severity:** major
 - **Confidence:** heuristic
-- **Description:** The `.gitignore` file does not include `.env`, creating a risk that secrets will be accidentally committed in the future.
-- **Detection:** `.gitignore` exists but does not contain a line matching `.env`.
+- **Description:** Git does not ignore `.env` (or `.dev.vars` in a Wrangler project), creating a risk that secrets will be accidentally committed in the future.
+- **Detection:** `git check-ignore -q --no-index .env` fails.
 - **Example fix_prompt:**
   ```
   # Fix: .env not in .gitignore
@@ -273,23 +280,16 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
   - Do NOT gitignore `.env.example` or `.env.template` — those are safe to commit
 
   ## Verification
-  - Run: `grep "\.env" .gitignore` — should show the new entries
+  - Run: `git check-ignore --no-index .env .env.production` — should print both names
   - Run: `git ls-files | grep "^\.env"` — should only show .env.example if anything
   ```
 
-### SEC-ENV-003: .env.development Committed
+### SEC-ENV-003: Env File Shows Internal Names
 
 - **Severity:** minor
 - **Confidence:** heuristic
-- **Description:** A `.env.development` or `.env.test` file is committed. While these typically contain non-production values, they may leak internal URLs, service names, or development credentials.
-- **Detection:** `git ls-files` includes `.env.development`, `.env.test`.
-
-### SEC-ENV-004: .env.example with Placeholder Values
-
-- **Severity:** info
-- **Confidence:** heuristic
-- **Description:** A `.env.example` file is committed with placeholder values. This is the expected pattern — noted for completeness.
-- **Detection:** `git ls-files` includes `.env.example`, `.env.template`, `.env.sample`.
+- **Description:** A committed env file (often `.env.development` or `.env.test`) has no secret but shows internal hostnames or service names. A file with only public values, flags or ports is not a finding.
+- **Detection:** `git ls-files` includes the file; judged by its content.
 
 ---
 
@@ -300,58 +300,7 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 - **Severity:** critical
 - **Confidence:** deterministic (gitleaks) or heuristic
 - **Description:** A secret was previously committed and later removed, but still exists in git history. The secret must be rotated — `git filter-branch` or BFG alone is not sufficient.
-- **Detection:** Gitleaks `--log-opts="--all"` mode finds secrets not present in HEAD.
-
----
-
-## Weak Secret Generation
-
-### SEC-RAND-001: Math.random() for Security Tokens (JavaScript/TypeScript)
-
-- **Severity:** major
-- **Confidence:** heuristic
-- **Description:** `Math.random()` is used to generate security-sensitive values (tokens, session IDs, nonces, password reset codes). `Math.random()` is not cryptographically secure and its output can be predicted.
-- **Detection:** `Math.random()` in files that also reference tokens, sessions, secrets, or reset codes.
-- **Example fix_prompt:**
-  ```
-  # Fix: Math.random() used for session token
-
-  ## Context
-  Session tokens are generated using Math.random(), which is predictable.
-
-  ## Location
-  - File: src/auth/session.ts
-  - Line: 23
-  - Dimension: secrets / major
-
-  ## Current behavior
-  `const token = Math.random().toString(36).substring(2);`
-
-  ## Required change
-  Use crypto.randomBytes: `const token = randomBytes(32).toString('hex');`
-  Add import: `import { randomBytes } from 'crypto';`
-
-  ## Constraints
-  - Ensure token column can hold 64-char hex string
-
-  ## Verification
-  - Run: `grep -rn "Math.random" src/auth/` — zero results
-  - Run: `npm test`
-  ```
-
-### SEC-RAND-002: random.random() for Security Tokens (Python)
-
-- **Severity:** major
-- **Confidence:** heuristic
-- **Description:** Python's `random` module (which is not cryptographically secure) is used for security-sensitive value generation. Use `secrets` module instead.
-- **Detection:** `random.choice`, `random.randint`, `random.random` in security context.
-
-### SEC-RAND-003: math/rand for Security Tokens (Go)
-
-- **Severity:** major
-- **Confidence:** heuristic
-- **Description:** Go's `math/rand` package is used for security-sensitive value generation. Use `crypto/rand` instead.
-- **Detection:** `math/rand` import in files that generate tokens, keys, or nonces.
+- **Detection:** A `gitleaks.json` finding with `extra.in_head: false`; `extra.commit` names the commit.
 
 ---
 
@@ -359,8 +308,8 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 
 | Artifact | Validation |
 |---|---|
-| `.healthcheck/reports/secrets.json` | Valid JSON, matches schema, all findings have `fix_prompt` |
-| Each finding | Has `dimension`, `severity`, `title`, `description`, `fix_prompt`, `file`, `line` |
+| `.healthcheck/reports/secrets.json` | Valid JSON, matches `shared/dimension_schema.json`, all findings have `fix_prompt` |
+| Each finding | Has `rule_id`, `dimension`, `severity`, `title`, `description`, `fix_prompt`, `file`, `line` |
 | Score | Computed correctly from severity counts using the standard formula |
 | Confidence field | Present on every finding, matches detection method |
 | Secret values | NEVER appear unredacted in any finding field |

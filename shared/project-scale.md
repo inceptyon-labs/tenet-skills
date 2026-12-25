@@ -7,7 +7,7 @@ personal tool does not, and a report that marks their absence `major` or `critic
 teaches the reader to ignore the dimension.
 
 Dimensions that report process gaps (`release-ops`, `supply-chain-license`, `infra-cloud`,
-`database-migrations`) classify the project first and scale those findings by the result.
+`build-ci`, `database-migrations`, `docs`) classify the project first and scale those findings by the result.
 
 ## Classify
 
@@ -21,12 +21,13 @@ scale = "solo"   # "solo" | "team"
 With no setting, decide from the repo:
 
 ```bash
-git shortlog -sne --since="180 days ago" HEAD | grep -viE "bot\b|\[bot\]|dependabot|renovate|github-actions" | wc -l
+# Human committers by name. One person often commits with two email addresses.
+git log --since="180 days ago" --format=%aN HEAD | grep -viE '\[bot\]|(^|[ _-])bot$|dependabot|renovate|github-actions' | tr '[:upper:]' '[:lower:]' | sort -u
 git ls-files -- '*CODEOWNERS'
 git ls-files -- '*staging*' '*production*' '*prod.*' '*oncall*' '*runbook*' '*incident*' | head -20
 ```
 
-- **team**: two or more human committers in the last 180 days, or a `CODEOWNERS` file, or
+- **team**: two or more human committers in the last 180 days (count two spellings of one name once), or a `CODEOWNERS` file, or
   separate staging and production configuration, or on-call or incident documents.
 - **solo**: none of the above.
 
@@ -45,6 +46,7 @@ Scale changes the severity of **absence-of-process** findings only. At `solo` sc
 | No feature flags or kill switches | A database port published to the internet |
 | No smoke test after deploy | Default admin credentials in a seed |
 | Deploying from a developer machine | A destructive fallback that deletes user data |
+| No CI pipeline, no lint, typecheck or test step, no branch protection | A workflow that runs pull request code with repository secrets |
 | Unsigned commits, no license policy file | Credentials embedded in infrastructure config |
 | No documented rollback procedure | A rollback that cannot work (irreversible migration already applied) |
 

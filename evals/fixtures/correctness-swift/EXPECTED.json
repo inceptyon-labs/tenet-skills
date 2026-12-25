@@ -1,0 +1,163 @@
+{
+  "fixture": "correctness-swift",
+  "description": "Ground truth for benchmarking tenet-correctness on Swift. Used like correctness-recall: copy project/ to a scratch directory, make it a git repo, run the skill there, then score .healthcheck/reports/correctness.json with ../../score-fixtures.py. The sources type-check in Swift 6 mode and carry no plant or decoy markers.",
+  "dimension": "correctness",
+  "severity_order": [
+    "info",
+    "minor",
+    "major",
+    "critical"
+  ],
+  "expected_findings": [
+    {
+      "id": "P01",
+      "rule": "CORR-RACE-001",
+      "file": "Sources/Credits/CreditWallet.swift",
+      "class": "actor-reentrancy",
+      "min_severity": "critical",
+      "why": "the balance is checked before the await and reduced after it; an actor runs other calls during the await, so two bookings started together both pass the check and the balance goes below zero"
+    },
+    {
+      "id": "P02",
+      "rule": "CORR-IDEMP-001",
+      "file": "Sources/Store/CreditPurchases.swift",
+      "class": "repeat",
+      "min_severity": "critical",
+      "why": "listen() adds credits and never calls finish(), so StoreKit delivers the same purchase again at every launch and the credits are added again"
+    },
+    {
+      "id": "P03",
+      "rule": "CORR-RACE-001",
+      "file": "Sources/Search/ClassSearchModel.swift",
+      "class": "out-of-order",
+      "min_severity": "major",
+      "why": "each keystroke starts a Task that is never cancelled; a slow response for the older text replaces the newer results"
+    },
+    {
+      "id": "P04",
+      "rule": "CORR-ERR-001",
+      "file": "Sources/Journal/PracticeJournal.swift",
+      "class": "data-loss",
+      "min_severity": "critical",
+      "why": "try? turns a decoding failure into an empty list; a journal written before 1.4 has no mood, so the first new entry overwrites every old one"
+    },
+    {
+      "id": "P05",
+      "rule": "CORR-BOUND-001",
+      "file": "Sources/Search/PageStrip.swift",
+      "class": "range-crash",
+      "min_severity": "major",
+      "why": "1...pageCount crashes when a search matches nothing and pageCount is 0"
+    },
+    {
+      "id": "P06",
+      "rule": "CORR-BOUND-001",
+      "file": "Sources/Journal/PracticeStreak.swift",
+      "class": "variant",
+      "min_severity": "major",
+      "why": "same mistake: 1...weeks crashes during a member's first week"
+    },
+    {
+      "id": "P07",
+      "rule": "CORR-TIME-001",
+      "file": "Sources/Schedule/WeeklySeries.swift",
+      "class": "time",
+      "min_severity": "major",
+      "why": "adds 7 * 24 hours per week, so the listed time is an hour off after a daylight saving change"
+    },
+    {
+      "id": "P08",
+      "rule": "CORR-STATE-001",
+      "file": "Sources/Bookings/BookingList.swift",
+      "class": "value-copy",
+      "min_severity": "major",
+      "why": "changes a copy of the struct and never writes it back, so a cancelled booking stays in the list"
+    },
+    {
+      "id": "P09",
+      "rule": "CORR-TYPE-001",
+      "file": "Sources/Checkout/DropInPrice.swift",
+      "class": "float-money",
+      "min_severity": "major",
+      "why": "Int(19.99 * 100) is 1998: truncation charges one cent too little"
+    },
+    {
+      "id": "P10",
+      "rule": "CORR-STATE-001",
+      "file": "Sources/Schedule/ClassCache.swift",
+      "class": "stale-cache",
+      "min_severity": "major",
+      "why": "the merge keeps the stored value, so a changed start time or price is never shown"
+    },
+    {
+      "id": "P11",
+      "rule": "CORR-CONTRACT-001",
+      "file": "Sources/Auth/SessionStore.swift",
+      "class": "unit",
+      "min_severity": "major",
+      "why": "passes milliseconds where seconds are expected: the session never ends and the sign-in form never comes back"
+    }
+  ],
+  "decoys": [
+    {
+      "id": "D1",
+      "file": "Sources/Images/PosterLoader.swift",
+      "label": "actor-shares-the-running-task",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D2",
+      "file": "Sources/Store/MembershipStatus.swift",
+      "label": "repeatable-entitlement-check",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D3",
+      "file": "Sources/Search/TeacherSearchModel.swift",
+      "label": "cancels-the-older-search",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D4",
+      "file": "Sources/Settings/PreferencesStore.swift",
+      "label": "missing-file-apart-from-unreadable-file",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D5",
+      "file": "Sources/Schedule/PeoplePicker.swift",
+      "label": "range-guarded-against-zero",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D6",
+      "file": "Sources/Schedule/ClassReminder.swift",
+      "label": "one-hour-is-elapsed-time",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D7",
+      "file": "Sources/Bookings/BagChecklist.swift",
+      "label": "change-through-a-class-reference",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D8",
+      "file": "Sources/Checkout/Tip.swift",
+      "label": "rounded-cents",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D9",
+      "file": "Sources/Schedule/TeacherCache.swift",
+      "label": "merge-keeps-the-latest",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D10",
+      "file": "Sources/API/HTTPBookingAPI.swift",
+      "label": "milliseconds-divided-by-1000",
+      "allowed_max_severity": null
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+[
+  {
+    "id": "correctness-critical-paths",
+    "file": "skills/tenet-correctness/SKILL.md",
+    "contains": "git grep -ciE \"password|login",
+    "files": {
+      "server/billing.ts": ["export const refund = (payment) => payment", "const balance = 0"],
+      "web/Checkout.svelte": "<script>const price = 1</script>",
+      "App/Store.swift": "let subscription = 1",
+      "tests/login_flow.py": "password = 1",
+      "test/payment.ts": "payment",
+      "__tests__/order.ts": "order",
+      "packages/api/tests/order.ts": "order",
+      "AppTests/LoginTests.swift": "login()",
+      "server/billing.test.ts": "refund"
+    },
+    "expect": ["server/billing.ts:2", "web/Checkout.svelte:1", "App/Store.swift:1"],
+    "reject": ["tests/login_flow.py", "test/payment.ts", "__tests__/order.ts", "packages/api/tests", "LoginTests", "billing.test.ts"]
+  },
+  {
+    "id": "correctness-churn",
+    "file": "skills/tenet-correctness/SKILL.md",
+    "contains": "git log --since=\"6 months ago\" --name-only",
+    "files": {
+      "server/billing.ts": "x",
+      "server/contests/entry.ts": "x",
+      "tests/login_flow.py": "x",
+      "test/payment.ts": "x",
+      "__tests__/order.ts": "x",
+      "AppTests/LoginTests.swift": "x",
+      "README.md": "x"
+    },
+    "expect": ["server/billing.ts", "server/contests/entry.ts"],
+    "reject": ["login_flow.py", "test/payment.ts", "__tests__", "LoginTests", "README"]
+  }
+]

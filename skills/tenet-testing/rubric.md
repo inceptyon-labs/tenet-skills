@@ -15,26 +15,26 @@ Mutation testing has special Phase 1 / Phase 2 handling:
 
 ## Finding Categories
 
+This is the only severity table for the testing dimension. Every finding carries the `rule_id` of its
+row. Report **one finding per rule** and list every occurrence in it. The escalation triggers in
+`shared/severity.md` (5+ files, critical path, age over 90 days) are already built into the rows, so do
+not escalate again.
+
 ### 1. Coverage Percentage
 
-**Source:** `.healthcheck/toolchain/coverage.json` or direct parsing of lcov/cobertura/cover.out.
+**Source:** `.healthcheck/toolchain/coverage.json`, or a report on disk (formats in SKILL.md Step 1).
 
-| Condition | Severity |
-|---|---|
-| No coverage report exists at all | `major` |
-| Line coverage < 30% | `major` |
-| Line coverage 30-50% | `minor` |
-| Line coverage 50-70% | `info` |
-| Line coverage 70-90% | no finding |
-| Line coverage > 90% | no finding |
-| Branch coverage < 40% when line coverage > 70% | `minor` |
+| Rule | Condition | Severity |
+|---|---|---|
+| `TEST-001` | The project has tests and measures coverage nowhere: no report, no coverage script, config or CI step | `minor` |
+| `TEST-002` | Line coverage < 30% | `major` |
+| `TEST-003` | Line coverage 30-50% | `minor` |
+| `TEST-004` | Line coverage 50-70% | `info` |
+| `TEST-005` | Branch coverage < 40% when line coverage > 70% | `minor` |
+| `TEST-006` | Source files (non-test, non-config) with 0% coverage that are not already listed under `TEST-030`, when line coverage is 30% or more | `minor` |
 
-Per-file coverage (if per-file data available):
-
-| Condition | Severity |
-|---|---|
-| Source file with 0% coverage (non-test, non-config) | `minor` (cap at 10 findings) |
-| Critical-path file with < 50% coverage | `major` |
+No finding for line coverage of 70% or more. No finding when coverage is configured but no report is on
+disk: mark the coverage check `skipped`.
 
 **Confidence:** `deterministic` (when parsed from a coverage report)
 
@@ -71,12 +71,11 @@ Rating bands:
 
 Findings:
 
-| Condition | Severity |
-|---|---|
-| Mutation report missing while mode is `informational` or `bonus` | `info` (actionable setup suggestion, only when tests already exist) |
-| Report has survived mutants | `info` |
-| Report is stale, malformed, or missing totals | `info` |
-| Mutation score below threshold | `info` |
+| Rule | Condition | Severity |
+|---|---|---|
+| `TEST-010` | Mutation report missing while mode is `informational` or `bonus`, and tests already exist | `info` |
+| `TEST-011` | Report has survived mutants, or the score is below `minimum_score` | `info` |
+| `TEST-012` | Report is stale, malformed, or missing totals | `info` |
 
 Score impact:
 - `off`: no metrics, no findings, no score effect.
@@ -89,111 +88,95 @@ Score impact:
 
 **Source:** `git ls-files` with language-specific test file patterns.
 
-| Ratio | Severity |
-|---|---|
-| 0 (no test files at all) | `critical` |
-| < 0.2 (fewer than 1 test file per 5 source files) | `major` |
-| 0.2 - 0.5 | `minor` |
-| 0.5 - 1.0 | no finding |
-| > 1.0 | no finding |
+| Rule | Condition | Severity |
+|---|---|---|
+| `TEST-020` | No tests anywhere in the project | `critical` |
+| `TEST-021` | A package or app with more than 10 source files has no tests, while others do | `major` |
+| `TEST-022` | Ratio < 0.2 (fewer than 1 test file per 5 source files) | `major` |
+| `TEST-023` | Ratio 0.2 - 0.5 | `minor` |
 
-Test file patterns by language:
-- **JS/TS:** `*.test.{ts,tsx,js,jsx,mjs}`, `*.spec.{ts,tsx,js,jsx,mjs}`, `__tests__/**`
-- **Python:** `test_*.py`, `*_test.py`, `tests/**/*.py`
-- **Go:** `*_test.go`
-- **Java:** `*Test.java`, `*Tests.java`, `*Spec.java`
-- **Ruby:** `*_spec.rb`, `*_test.rb`
-- **Rust:** `tests/` directory, `#[cfg(test)]` modules
-- **C#:** `*Tests.cs`, `*Test.cs`
+No finding for a ratio of 0.5 or more.
+
+`TEST-020` is charged once. When it fires, report no other testing rule. When `TEST-021` fires, compute
+the ratio over the packages that have tests.
+
+The file patterns are `TEST_RE`, `SRC_RE` and `SKIP_RE` in SKILL.md Step 2.
 
 **Confidence:** `deterministic`
 
 ### 4. Critical-Path Test Presence
 
-**Source:** Filename heuristic matching for auth, payment, data mutation, and cryptography modules.
+**Source:** Words in the file path (list in SKILL.md Step 3), confirmed by opening the file.
 
-Critical-path categories:
-- **Authentication/Authorization:** files matching `auth`, `login`, `session`, `jwt`, `token`, `oauth`, `permission`, `rbac`, `acl`
-- **Payment/Billing:** files matching `payment`, `billing`, `charge`, `invoice`, `subscription`, `stripe`, `paypal`, `checkout`, `refund`
-- **Data Mutation:** files matching `migration`, `seed`, `import`, `export`, `delete`, `purge`, `mutation`
-- **Cryptography:** files matching `crypt`, `hash`, `encrypt`, `decrypt`, `sign`, `verify`, `secret`, `key`
+Critical-path categories: authentication and authorization, payment and billing, destructive or bulk
+data operations (delete, purge, import, export, restore, webhooks), cryptography and secret storage.
 
-| Condition | Severity |
-|---|---|
-| Critical-path file with no corresponding test file | `major` |
-| Critical-path file with test file but < 50% coverage | `minor` |
-| Critical-path file with adequate tests | no finding |
+| Rule | Condition | Severity |
+|---|---|---|
+| `TEST-030` | Critical-path files that no test reaches | `major` |
+| `TEST-031` | Critical-path files that have a test but < 50% line coverage | `minor` |
 
-Cap at 15 findings. Aggregate beyond that into a summary finding.
+A file counts under one of the two rules, never both.
 
 **Confidence:** `heuristic`
 
 ### 5. Flaky Test Markers
 
-**Source:** `grep` for skip/focus/flaky patterns across test files.
+**Source:** Searches for skip, focus and retry markers in test files, then `git blame` for skip age.
 
-#### Focus markers (committed .only)
+| Rule | Condition | Severity |
+|---|---|---|
+| `TEST-040` | Focus marker committed (`.only`, `fit`, `fdescribe`, `fcontext`), at any age | `major` |
+| `TEST-041` | Skipped tests, each 90 days old or less and fewer than 5 in its file | `minor` |
+| `TEST-042` | Skipped tests older than 90 days, or 5 or more in one file | `major` |
+| `TEST-043` | Explicit retry or flaky markers | `info` |
+| `TEST-044` | Timeout overrides > 30 seconds | `info` |
 
-| Condition | Severity |
-|---|---|
-| `.only`, `fit`, `fdescribe`, `fcontext` committed in test file | `major` |
+Each skipped test counts under one rule. Age runs from the blamed commit to the audited `HEAD` commit.
+In a shallow clone age is unknown and every skip is `TEST-041`. Skips that depend on platform or
+environment are not findings.
 
-Always `major` regardless of age.
-
-#### Skip markers
-
-| Condition | Severity |
-|---|---|
-| `.skip`, `xit`, `xdescribe`, `xcontext`, `@skip`, `@pytest.mark.skip`, `t.Skip()` | `minor` |
-| `.skip` without a reason comment | `minor` |
-| `.skip` older than 90 days (via git blame) | escalate to `major` |
-| 5+ skipped tests in a single file | `major` (systemic issue) |
-
-#### Flaky/retry markers
-
-| Condition | Severity |
-|---|---|
-| `@flaky`, `@retry`, `.retries()` markers | `info` |
-| Timeout overrides > 30 seconds | `info` |
-
-**Confidence:** `deterministic`
+**Confidence:** `native`
 
 ### 6. Missing Test Categories
 
-**Source:** Directory structure analysis and framework config detection.
+**Source:** What the tests import and call (SKILL.md Step 5), then directory names.
 
 Test categories:
-- **Unit:** Standard test files not in integration/e2e directories
-- **Integration:** Files in `integration/` directory or containing `integration` in name
-- **E2E:** Files in `e2e/`, `end-to-end/` directories; Cypress/Playwright test files
-- **Smoke:** Files containing `smoke` in name or directory
-- **Performance:** Files containing `perf`, `benchmark`, `load` in name or directory
+- **Unit:** tests that call the code directly, including component tests
+- **Integration:** tests that go through the router, the server runtime or a real database
+- **E2E:** tests that drive the built app: Playwright, Cypress, `*UITests` targets, `integration_test/`
 
-| Condition | Severity |
-|---|---|
-| No tests at all | `critical` |
-| Has unit tests but no integration tests (project has >10 source files) | `minor` |
-| Has unit tests but no E2E tests (project has UI layer: JSX/TSX/Vue/Svelte) | `minor` |
-| No integration OR E2E tests (project has API routes or DB access) | `major` |
-| No smoke tests (project has deployment config) | `info` |
+| Rule | Condition | Severity |
+|---|---|---|
+| `TEST-050` | Has API routes or database access and more than 10 source files, but no integration or E2E tests | `minor` |
+| `TEST-051` | Has a UI layer (web, SwiftUI or Flutter) but no E2E tests | `minor` |
+| `TEST-052` | Both `TEST-050` and `TEST-051` apply | `major` |
+
+`TEST-052` replaces the other two. Missing smoke tests belong to `tenet-release-ops`.
 
 **Confidence:** `heuristic`
 
 ### 7. Test Quality Signals
 
-| Condition | Severity |
-|---|---|
-| Test file with 0 assertions (empty test bodies) | `major` |
-| Test file with only happy-path tests (no error/edge keywords) | `info` |
+| Rule | Condition | Severity |
+|---|---|---|
+| `TEST-060` | Tests that cannot fail: empty body, no assertion, or an assertion that is always true | `major` |
+| `TEST-061` | Async assertion that is neither awaited nor returned, so its failure is lost | `major` |
+| `TEST-062` | Over-mocking: the test mocks the module it claims to test, or only asserts what its mock returned | `minor` |
+| `TEST-063` | Fixed sleep in place of waiting for a condition | `minor` |
+| `TEST-064` | Critical-path file whose tests cover only the happy path | `info` |
 
-**Confidence:** `heuristic`
+Read the test body before reporting any of these. SKILL.md Step 6 lists what is not a finding.
+
+**Confidence:** `native`
 
 ## Metrics Tracked
 
 | Metric | Description |
 |---|---|
 | `coverage_available` | Whether a coverage report was found |
-| `coverage_source` | Format of coverage report (lcov, cobertura, cover.out, none) |
+| `coverage_source` | Format of coverage report (lcov, clover, cobertura, xcresult, cover.out, none) |
 | `line_coverage_pct` | Line coverage percentage (null if unavailable) |
 | `branch_coverage_pct` | Branch coverage percentage (null if unavailable) |
 | `function_coverage_pct` | Function coverage percentage (null if unavailable) |
@@ -205,7 +188,8 @@ Test categories:
 | `skip_markers` | Count of skip markers in test files |
 | `only_markers` | Count of .only focus markers in test files |
 | `flaky_markers` | Count of explicit flaky/retry markers |
-| `test_categories_present` | List of test categories detected (unit, integration, e2e, smoke, perf) |
+| `tests_without_assertions` | Count of tests confirmed under `TEST-060` |
+| `test_categories_present` | List of test categories detected (unit, integration, e2e) |
 | `test_categories_missing` | List of expected but absent test categories |
 | `frameworks_detected` | List of test frameworks found (jest, vitest, pytest, etc.) |
 | `zero_coverage_files` | Count of source files with 0% coverage |
@@ -214,7 +198,7 @@ Test categories:
 | `mutation_report_path` | Report path used for mutation metrics |
 | `mutation_scope` | Scope of mutation run, e.g. changed_files, full, module |
 | `mutation_scoring_mode` | off, informational, or bonus |
-| `mutation_score_pct` | Killed mutants divided by total non-equivalent mutants |
+| `mutation_score_pct` | The score the report states, or detected mutants (killed + timed out) divided by valid ones (detected + survived) |
 | `mutation_rating` | excellent, good, weak, poor, unavailable, or invalid |
 | `mutation_mutants_total` | Total mutants considered |
 | `mutation_mutants_killed` | Mutants killed by tests |
@@ -223,6 +207,7 @@ Test categories:
 | `mutation_mutants_equivalent` | Mutants marked equivalent/ignored when available |
 | `mutation_bonus_applied` | Numeric score bonus applied in Phase 2 |
 | `mutation_worst_files` | Top files/modules by survived mutant count |
+| `suppressed_count` | Findings matched by a suppression |
 
 ## Output
 

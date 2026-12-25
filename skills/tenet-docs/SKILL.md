@@ -9,35 +9,46 @@ allowed-tools: Bash Read Grep Glob Write
 
 # Tenet Docs — Documentation Quality Audit
 
-> Measures the presence, completeness, and freshness of project documentation: README sections, inline doc coverage on public APIs, architectural decision records, and changelogs.
+> Measures the presence, completeness, and freshness of project documentation: README sections, documented commands and links, inline doc coverage on public APIs, agent instruction files, architectural decision records, and changelogs.
 
 ## Purpose
 
-Documentation is the load-bearing surface between the code and every future contributor. This skill audits documentation from four angles:
+Documentation is the load-bearing surface between the code and every future contributor. This skill audits documentation from five angles:
 
 1. **README completeness** — Does the project's front door explain what it is, how to set it up, and how to contribute?
 2. **Inline doc coverage** — Are exported/public symbols annotated with JSDoc, docstrings, or equivalent?
 3. **ADR/decision log presence** — For non-trivial projects, are architectural decisions recorded?
 4. **Changelog presence** — Is there a changelog or equivalent release history?
+5. **Accuracy** — Do the documented commands, paths and links exist, and do `AGENTS.md` and `CLAUDE.md` agree?
 
 ## Calibration — read first
 
 Follow `shared/scan-discipline.md` (complete every step, enumerate rather than sample, and §2a:
 report only issues that actually exist), `shared/verification.md` (every finding is confirmed
-against the code before it ships; unconfirmed candidates are dropped, not demoted), and
-`shared/severity.md` (severity is confirmed impact, never a hedge for doubt).
+against the code before it ships; unconfirmed candidates are dropped, not demoted),
+`shared/severity.md` (severity is confirmed impact, never a hedge for doubt),
+`shared/suppressions.md` (honor both mechanisms; set `suppressed` and `suppressed_reason`), and
+`shared/ownership.md` (leave out what another dimension reports).
 
 A finding must exist in this codebase on a path that can run. Do not report hypotheticals, dead
 code, style preferences, or anything an upstream check already prevents. Zero findings for a step
 is the normal result on healthy code; do not fill a step to show you looked. Do not overthink it:
 read the code and its context, decide, move on.
 
+Severities live in `rubric.md` only. This file names the rule ID; look the severity up there. Report
+one finding per rule and list every occurrence in it.
+
+**Project scale.** Classify the project as `solo` or `team` with the procedure in
+`shared/project-scale.md`. Decision records and contributor instructions exist for other people, so at
+`solo` scale `DOCS-R006`, `DOCS-A001`, `DOCS-A002` and `DOCS-A003` are `info`. Nothing else in this
+dimension scales. State the classification and its evidence in `notes`.
+
 ## Language Support Matrix
 
 ```yaml
 support:
   native: [typescript, javascript, python]
-  heuristic: [go, rust, java, kotlin, ruby, php, swift, csharp, cpp, c]
+  heuristic: [go, rust, java, kotlin, swift, dart, csharp, ruby, php, cpp, c]
   skip: [yaml, json, css, sql, shell, dockerfile, markdown]
 ```
 
@@ -50,7 +61,7 @@ support:
 
 | File | Source Tool | Usage |
 |---|---|---|
-| `.healthcheck/toolchain/markdownlint.json` | markdownlint | Lint violations in markdown files (broken links, heading style, etc.) |
+| `.healthcheck/toolchain/markdownlint.json` | markdownlint | Lint violations in markdown files: heading style, code fences, links to headings that do not exist (MD051), undefined link references (MD052). It does not check that a linked file or URL exists; Step 1f does |
 | `.healthcheck/toolchain/language-census.json` | language census | LOC counts, file lists, primary language |
 
 Both are optional. If `markdownlint.json` is absent, skip markdown lint checks. If `language-census.json` is absent, derive file lists via `git ls-files`.
@@ -78,56 +89,124 @@ If `.healthcheck.toml` contains a `[docs]` section, apply overrides:
 
 **1a. Check README exists:**
 
-Search for `README.md`, `README.rst`, `README.txt`, or `README` (case-insensitive) in the project root.
+```bash
+git ls-files -- ':(icase,glob)README*'
+```
 
-- Missing README: emit a **critical** finding.
+- No README in the project root: `DOCS-R001`. Skip 1b to 1d; the missing sections are the same defect.
 
-**1b. Parse README for expected sections:**
+**1b. Read the README for expected sections:**
 
-The default expected sections are:
-
-| Section | Match Pattern | Severity if Missing |
+| Section | What it must tell the reader | Rule if missing |
 |---|---|---|
-| Overview / Introduction | `# ` (H1) or first paragraph >50 chars | major |
-| Setup / Installation | `/(?:setup|install|getting.started|quick.start)/i` | major |
-| Usage | `/(?:usage|how.to.use|examples?|quick.start)/i` | major |
-| Deployment | `/(?:deploy|ship|release|publish|ci.?cd)/i` | minor |
-| Contributing | `/(?:contribut|develop|hack)/i` | minor |
+| Overview | What the project is | `DOCS-R002` |
+| Setup | How to install it or get it running | `DOCS-R003` |
+| Usage | How to use it once it runs | `DOCS-R004` |
+| Deployment | How it is deployed or released. Expected only when the repo contains deploy or release configuration | `DOCS-R005` |
+| Contributing | How to develop and test a change, here or in a linked `CONTRIBUTING.md` | `DOCS-R006` |
 
-Scan H2 (`## `) and H3 (`### `) headings in the README. For each expected section, check if at least one heading matches the pattern.
+Judge by content, not by heading. "Run it locally" is a setup section, and a one-command tool can cover
+setup and usage together. A section that links to a file covering the topic is present.
 
 **1c. README freshness:**
 
-Check the last-modified date of the README:
+Count the days between the last README change and the audited commit:
+
 ```bash
-git log -1 --format="%aI" -- README.md
+f="README.md"
+echo $(( ($(git show -s --format=%ct HEAD) - $(git log -1 --format=%ct -- "$f")) / 86400 ))
 ```
 
-If the README has not been modified in >180 days and the project has commits in the last 30 days, emit an **info** finding about stale documentation.
+More than 180 days: `DOCS-R007`. Skip this check in a shallow clone
+(`git rev-parse --is-shallow-repository` prints `true`), where file dates are wrong.
 
 **1d. Consume markdownlint findings:**
 
-If `.healthcheck/toolchain/markdownlint.json` exists, parse findings that apply to the README file. Map markdownlint rule severities:
-- `MD001` (heading increment) → minor
-- `MD009` (trailing spaces) → info
-- `MD012` (multiple blank lines) → info
-- `MD013` (line length) → info
-- `MD025` (multiple H1s) → minor
-- `MD034` (bare URLs) → info
-- `MD040` (fenced code without language) → minor
-- All others → info
+If `.healthcheck/toolchain/markdownlint.json` exists, read its `findings` (`rule_id`, `file`, `line`)
+for the README:
+- `MD001` (heading increment) → `DOCS-R008`
+- `MD040` (fenced code without language) → `DOCS-R009`
+- `MD025` (multiple H1s) → `DOCS-R010`
+- `MD051` (link to a missing heading) and `MD052` (undefined link reference) → `DOCS-R015`, in any document
+- All others → `DOCS-R011`
 
 **1e. Check for a security policy:**
 
 Look for a security policy that tells users how to report vulnerabilities privately:
 
 ```bash
-ls SECURITY.md .github/SECURITY.md docs/SECURITY.md SECURITY.rst SECURITY.txt 2>/dev/null
+git ls-files -- ':(icase,glob)SECURITY.*' ':(icase,glob).github/SECURITY.*' ':(icase,glob)docs/SECURITY.*'
 ```
 
 GitHub recognizes `SECURITY.md` in the project root, `.github/`, or `docs/`. If none is found:
-- Public / published projects (has a LICENSE, a git remote, or publishes packages): **minor** — "No SECURITY.md; the vulnerability reporting process is undocumented"
-- Private / internal projects: **info**
+- Public or published project (open-source LICENSE, or publishes packages): `DOCS-R012`
+- Private or internal project: `DOCS-R013`
+
+**1f. Check that documented commands, links and paths exist:**
+
+A reader who follows the documentation runs into these. Skip historical documents (changelogs,
+decision records, old plans).
+
+Scripts the documentation tells the reader to run that no `package.json` defines:
+
+```bash
+comm -23 \
+  <(git grep -hoP '\b(?:npm|pnpm|yarn|bun) run \K(?![\w.-]+\.[cm]?[jt]sx?\b)\w(?:[\w:.-]*\w)?' -- '*.md' '*.mdx' ':(exclude,icase)*CHANGELOG*' ':(exclude,glob)**/adr/**' | sort -u) \
+  <(git ls-files -z -- '*package.json' | xargs -0 jq -r '.scripts // {} | keys[]' | sort -u)
+```
+
+The same for `make` and `just` targets:
+
+```bash
+comm -23 \
+  <(git grep -hoP '(?:^\s*(?:\$ )?|\x60)(?:make|just) \K\w[\w-]*' -- '*.md' '*.mdx' ':(exclude,icase)*CHANGELOG*' ':(exclude,glob)**/adr/**' | sort -u) \
+  <(git grep -hoP '^@?\K\w[\w-]*(?=[^:]*:(?!=))' -- '*Makefile' '*makefile' '*.mk' '*justfile' '*.just' | sort -u)
+```
+
+Relative links that lead to no tracked file. Links that leave the repository (`../../issues`) are skipped:
+
+```bash
+while IFS=: read -r f n link; do
+  link="${link//\%20/ }"
+  case "$link" in
+    [a-zA-Z]*:*|'{'*) continue ;;
+    /*) p=".$link" ;;
+    *) p="$(dirname "$f")/$link" ;;
+  esac
+  hit=$(git ls-files -- ":(literal)$p" ":(literal)$p.md" ":(literal)$p.mdx" 2>/dev/null) || continue
+  [ -n "$hit" ] || echo "$f:$n: $link"
+done < <(git grep -noP '\]\(\s*<?\K[^)\s>#?]+|^\s*\[[^\]^][^\]]*\]:\s*<?\K[^\s>#?]+|<(?:img|a)\s[^>]*?(?:src|href)=[\x22\x27]\K[^\x22\x27#?]+' -- '*.md' '*.mdx')
+```
+
+File paths named in the README, `CONTRIBUTING.md` and agent files that are not tracked:
+
+```bash
+while IFS=: read -r f n p; do
+  hit=$(git ls-files -- ":(literal)$p" ":(literal)$(dirname "$f")/$p" 2>/dev/null)
+  [ -n "$hit" ] || echo "$f:$n: $p"
+done < <(git grep -noP '(?:^|[\s\x60(])(?:\./)?\K(?:[\w@.-]+/)+[\w.-]+\.\w+(?![\w/*])' -- '*README.md' '*CONTRIBUTING.md' '*AGENTS.md' '*CLAUDE.md')
+```
+
+Open the document at each result before reporting it. Not findings: a file the reader is told to create
+or that a build generates (`.env`, `dist/`), a path or command from another project, code that only looks
+like a link, and a site-root link (`/guide/start`) that resolves inside the documentation site.
+
+- A command that names a script, target or file that does not exist → `DOCS-R014`.
+- A broken link or a path that has moved → `DOCS-R015`.
+
+**1g. Check agent instruction files:**
+
+```bash
+git ls-files -s -- '*AGENTS.md' '*CLAUDE.md'
+git grep -nP '^\s*@\S+' -- '*CLAUDE.md' '*AGENTS.md'
+```
+
+Mode `120000` in the first list is a symlink; the second list shows `@file` imports. When a directory
+has both files and one is a symlink to the other or imports it, they cannot drift apart. When both hold
+their own text, compare them. By default Claude Code reads only `CLAUDE.md` when both exist, and tools
+such as Codex read `AGENTS.md`, so a rule in one file does not reach the tools that read the other.
+If they contradict each other, or one has a build, test or safety rule the other lacks → `DOCS-G001`.
+Having only one of the two files, or neither, is not a finding.
 
 ### Step 2: Inline Documentation Coverage
 
@@ -135,43 +214,46 @@ GitHub recognizes `SECURITY.md` in the project root, `.github/`, or `docs/`. If 
 
 Use the language census to determine which files to scan. For each supported language:
 
-**TypeScript / JavaScript (native):**
+**Every language except Python.** This prints each undocumented public symbol, then the totals:
+
 ```bash
-# Find exported symbols without preceding JSDoc
-grep -n "^export " src/**/*.{ts,tsx,js,jsx} 2>/dev/null
+git ls-files -z -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.go' '*.rs' '*.java' '*.cs' '*.kt' '*.swift' '*.dart' \
+  ':!*.d.ts' ':!*.config.*' ':!*.min.*' ':!*.g.dart' ':!*.freezed.dart' ':!*.pb.go' ':!*.test.*' ':!*.spec.*' ':!*_test.*' ':!*Tests/*' ':(exclude,glob)**/__tests__/**' ':(exclude,glob)**/test/**' ':(exclude,glob)**/tests/**' ':(exclude,glob)**/vendor/**' | xargs -0 awk '
+  FNR == 1 { doc = 0; ext = FILENAME; sub(/.*\./, "", ext) }
+  {
+    t = $0; gsub(/^[ \t]+|[ \t\r]+$/, "", t); pub = 0
+    if (ext ~ /^(ts|tsx|js|jsx|mjs)$/) pub = (t ~ /^export +(default +)?((declare|abstract|async) +)*(function *\*?|class|const|let|enum|interface|type) *[A-Za-z_$(]/)
+    else if (ext == "go") pub = ($0 ~ /^(func (\([^)]*\) )?|type |var |const )[A-Z]/)
+    else if (ext == "rs") pub = (t ~ /^pub / && t !~ /^pub (use|mod) /)
+    else if (ext == "java" || ext == "cs") pub = (t ~ /^public /)
+    else if (ext == "swift") pub = (t ~ /^(@[^ ]+ +)*(public|open) /)
+    else if (ext == "kt") pub = ($0 ~ /^(    )?((public|data|sealed|abstract|open|suspend|inline) )*(class|interface|object|fun) /)
+    else if (ext == "dart") pub = ($0 ~ /^((abstract|sealed|final|base) )*(class|enum|mixin|extension|typedef) [A-Z]/)
+    if (pub) { total++; if (doc) ok++; else print FILENAME ":" FNR ": " substr(t, 1, 90) }
+    if (t ~ /^\/\/\// || (ext == "go" && t ~ /^\/\//) || (t ~ /\*\/$/ && t !~ /^\/\*+ *\*\/$/)) doc = 1
+    else if (t !~ /^(@|#\[|\[)/) doc = 0
+  }
+  END { printf "documented %d of %d\n", ok, total }'
 ```
 
-For each `export` line (including `export default`, `export function`, `export class`, `export const`, `export interface`, `export type`, `export enum`), check the preceding lines (up to 5 lines above) for a `/** ... */` block.
+**Python.** Functions and classes at module level and methods of public classes, skipping names that
+start with `_`:
 
-A symbol is **documented** if a non-empty `/** ... */` comment exists within 5 lines above the export. It is **undocumented** if no such block exists or the block is empty.
-
-**Python (native):**
 ```bash
-# Find public functions/classes without docstrings
-grep -n "^def \|^class \|^async def " **/*.py 2>/dev/null
+git ls-files -z -- '*.py' ':(exclude,glob)**/test_*.py' ':!*_test.py' ':(exclude,glob)**/tests/**' ':(exclude,glob)**/migrations/**' | xargs -0 awk '
+  function done(d) { total++; if (d) ok++; else print where; state = 0 }
+  FNR == 1 { if (state) done(0); incls = 0 }
+  state == 2 && /[^ \t]/ { done($0 ~ /^[ \t]*[rRuU]?("""|\047\047\047)/) }
+  /^[^ \t#)]/ { incls = ($0 ~ /^class +[A-Za-z]/) }
+  /^(async +)?def +[A-Za-z]|^class +[A-Za-z]/ || (incls && /^    (async +)?def +[A-Za-z]/) { where = FILENAME ":" FNR ": " $0; state = 1 }
+  state == 1 && /(\)( *-> *[^:]+)?|^class +[A-Za-z0-9_]+):[ \t]*[^ \t#]/ { done(0) }
+  state == 1 && /:[ \t]*(#.*)?$/ { state = 2 }
+  END { if (state) done(0); printf "documented %d of %d\n", ok, total }'
 ```
 
-For each `def`/`class`/`async def` at module level (not indented, or indented once for class methods), check if the next non-blank line is a triple-quoted string (`"""` or `'''`).
-
-Skip symbols starting with `_` (private by convention).
-
-**Go (heuristic):**
-```bash
-# Exported symbols start with uppercase
-grep -n "^func [A-Z]\|^type [A-Z]\|^var [A-Z]\|^const [A-Z]" **/*.go 2>/dev/null
-```
-
-Check if the line immediately preceding the symbol starts with `//`.
-
-**Java / Kotlin (heuristic):**
-```bash
-grep -n "public \(class\|interface\|enum\|.*(\)" **/*.java **/*.kt 2>/dev/null
-```
-
-Check for `/** ... */` Javadoc preceding the declaration.
-
-**Other heuristic languages:**
-Apply similar patterns — look for public/exported declarations and check for comment blocks immediately above.
+If a command prints more than one total, add them up. Re-exports (`export { x } from`) are not counted.
+For Ruby, PHP and C/C++, apply the same rule by reading: a public declaration with no comment block
+directly above it is undocumented.
 
 **2b. Calculate coverage:**
 
@@ -179,14 +261,17 @@ Apply similar patterns — look for public/exported declarations and check for c
 coverage_pct = (documented_symbols / total_public_symbols) * 100
 ```
 
-Emit findings based on coverage:
-- Coverage < 30%: **major** — "Public API is largely undocumented ({pct}% coverage)"
-- Coverage 30-79%: **minor** — "Inline doc coverage is below threshold ({pct}% vs {threshold}%)"
-- Coverage >= 80%: no finding (or **info** if >95% as positive reinforcement)
+If `total_public_symbols` is 0 (an app with no exported API), skip the rest of this step and mark the
+check `skipped`. Otherwise:
+- Coverage below 30% → `DOCS-I001`
+- Coverage from 30% up to the threshold (default 80%) → `DOCS-I002`
+- Coverage at or above the threshold → no finding
 
-**2c. Emit per-file findings for egregious gaps:**
+**2c. Files with large gaps:**
 
-If a file has >5 undocumented public symbols, emit a **minor** finding for that specific file listing the undocumented symbols.
+Only when 2b produced no finding: if any file has more than 5 undocumented public symbols, report one
+`DOCS-I003` finding that lists those files and their symbols. When 2b did produce a finding, name the
+worst files in it instead.
 
 ### Step 3: ADR / Decision Log Presence
 
@@ -199,39 +284,27 @@ Using the language census, count total source files (excluding test files, confi
 If source file count exceeds the `adr_threshold` (default: 10):
 
 ```bash
-# Look for ADR-like directories
-ls -d docs/adr/ docs/decisions/ docs/architecture/ adr/ ADR/ decisions/ 2>/dev/null
+git ls-files -- ':(icase,glob)**/adr/**' ':(icase,glob)**/adrs/**' ':(icase,glob)**/decisions/**' ':(icase,glob)**/adr-*.md' ':(icase,glob)**/architecture*' ':(icase,glob)**/architecture/**'
 ```
 
-Also check for:
-- `ARCHITECTURE.md` in the root
-- `docs/architecture.md`
-- Any file matching `**/adr-*.md` or `**/ADR-*.md`
-
-If no ADR directory or architecture documentation is found:
-- Projects with >50 source files: **major** — architectural decisions should be recorded
-- Projects with 10-50 source files: **minor** — consider adding an ADR directory
-
-If an ADR directory exists but contains 0 files: **minor** — "ADR directory exists but is empty"
+- No decision record or architecture document, more than 50 source files → `DOCS-A001`
+- No decision record or architecture document, 50 source files or fewer → `DOCS-A002`
+- An ADR directory that holds only a README, a template or `.gitkeep` → `DOCS-A003`
 
 ### Step 4: Changelog Presence
 
 **4a. Check for changelog:**
 
 ```bash
-ls CHANGELOG.md CHANGELOG.rst CHANGELOG.txt CHANGES.md HISTORY.md RELEASES.md 2>/dev/null
+git ls-files -- ':(icase,glob)**/CHANGELOG' ':(icase,glob)**/CHANGELOG.*' ':(icase,glob)**/CHANGES.*' ':(icase,glob)**/HISTORY.*' ':(icase,glob)**/RELEASES.*'
 ```
 
-Also check `package.json` for a `version` field as evidence of versioning intent. If no changelog is found: versioned projects get **minor**, non-versioned get **info**.
+Also check `package.json` for a `version` field as evidence of versioning intent. If no changelog is found: `DOCS-C001` for a versioned project, `DOCS-C002` otherwise.
 
 **4b. Changelog freshness:**
 
-If a changelog exists, check its last modification:
-```bash
-git log -1 --format="%aI" -- CHANGELOG.md
-```
-
-If the changelog has not been updated in >90 days but there have been commits: **info** — "Changelog may be stale"
+If a changelog exists, measure its age as in Step 1c, with `f` set to the changelog. More than 90 days
+older than the audited commit → `DOCS-C003`. Skip this in a shallow clone.
 
 ### Step 5: Score Calculation
 
@@ -251,26 +324,56 @@ Write the dimension report to `.healthcheck/reports/docs.json`:
 ```json
 {
   "key": "docs",
-  "score": 78,
+  "score": 96,
   "weight": 0.8,
-  "skill_version": "1.0.0",
+  "skill_version": "1.1.0",
   "applicable": true,
-  "notes": "README present but missing deployment and contributing sections. Inline doc coverage at 62% (below 80% threshold). No ADR directory found (34 source files). Changelog present and current.",
+  "notes": "1 major, 4 minor, 1 info. Team scale (3 committers in 180 days). The README tells readers to run a script that does not exist and has no contributing section. Inline doc coverage at 62% (below 80% threshold). No ADR or architecture document (34 source files). Changelog present and current.",
   "metrics": {
+    "project_scale": "team",
     "readme_present": true,
-    "readme_sections_found": ["overview", "setup", "usage"],
-    "readme_sections_missing": ["deployment", "contributing"],
+    "readme_sections_found": ["overview", "setup", "usage", "deployment"],
+    "readme_sections_missing": ["contributing"],
     "security_policy_present": false,
+    "missing_commands": 1,
+    "broken_links": 0,
     "inline_doc_coverage_pct": 62,
     "total_public_symbols": 84,
     "documented_public_symbols": 52,
     "adr_present": false,
     "source_file_count": 34,
     "changelog_present": true,
-    "markdownlint_findings": 3
-  }
+    "markdownlint_findings": 3,
+    "suppressed_count": 0
+  },
+  "checks": [
+    { "name": "README sections", "status": "failed", "count": 1, "description": "No contributing section" },
+    { "name": "Markdown lint", "status": "info", "count": 1, "tool": "markdownlint", "description": "3 formatting issues in the README" },
+    { "name": "Security policy", "status": "failed", "count": 1 },
+    { "name": "Documented commands, links and paths", "status": "failed", "count": 1, "description": "22 commands and 41 links checked" },
+    { "name": "Agent instruction files", "status": "passed", "count": 0, "description": "CLAUDE.md imports AGENTS.md" },
+    { "name": "Inline doc coverage", "status": "failed", "count": 1, "description": "52 of 84 public symbols" },
+    { "name": "Decision records", "status": "failed", "count": 1 },
+    { "name": "Changelog", "status": "passed", "count": 0 }
+  ],
+  "findings": [
+    {
+      "dimension": "docs",
+      "rule_id": "DOCS-R014",
+      "severity": "major",
+      "title": "README setup runs a script that does not exist",
+      "description": "The setup section tells the reader to run `npm run db:setup`. No package.json in the repo defines it; the closest script is `db:migrate`. A new contributor cannot finish setup.",
+      "file": "README.md",
+      "line": 42,
+      "snippet": "npm run db:setup",
+      "confidence": "deterministic",
+      "fix_prompt": "..."
+    }
+  ]
 }
 ```
+
+The example prints one of its six findings. Every finding carries its `rule_id` from the rubric.
 
 ## Output
 
@@ -288,7 +391,7 @@ Write the dimension report to `.healthcheck/reports/docs.json`:
 
 ## fix_prompt Examples
 
-### Example 0: Missing Security Policy
+### Example 0: DOCS-R012 Missing Security Policy
 
 **Finding:** Public project has no SECURITY.md (minor)
 
@@ -337,49 +440,41 @@ button (Security tab) or email security@example.com. We aim to respond within 72
 - The file names a working private reporting channel
 ```
 
-### Example 1: Missing README Sections
+### Example 1: DOCS-R003 Missing README Section
 
-**Finding:** README missing setup and contributing sections (major)
+**Finding:** README missing a setup section (minor)
 
 ```
-# Fix: Add missing sections to README.md
+# Fix: Add a setup section to README.md
 
 ## Context
-The project README is missing "Setup" and "Contributing" sections. New contributors
-cannot determine how to install dependencies or set up a development environment.
+The project README does not say how to install dependencies or start the project.
 
 ## Location
 - File: README.md
 - Line: N/A
-- Dimension: docs / major
+- Dimension: docs / minor
 
 ## Current behavior
-README.md contains an overview and usage section but no setup instructions or
-contributing guidelines.
+README.md contains an overview and usage section but no setup instructions.
 
 ## Required change
-1. Add a `## Setup` section after the overview that includes:
-   - Prerequisites (Node.js version, system dependencies)
-   - Clone and install commands (`git clone`, `npm install`)
-   - Environment variable setup (reference `.env.example` if it exists)
-   - How to verify the setup works (e.g., `npm run dev`)
-2. Add a `## Contributing` section near the end that includes:
-   - Branch naming convention
-   - How to run tests (`npm test`)
-   - PR process (if applicable)
-   - Link to CODE_OF_CONDUCT.md if it exists
+Add a `## Setup` section after the overview that includes:
+- Prerequisites (runtime version, system dependencies)
+- The project's clone, install and start commands, copied from its manifest or scripts
+- Environment variable setup (reference `.env.example` if it exists)
+- How to verify the setup works
 
 ## Constraints
-- Do not rewrite existing sections — only add the missing ones
+- Do not rewrite existing sections — only add the missing one
 - Match the heading style already used in the file (ATX headings with ##)
-- Keep each section concise (5-15 lines)
+- Keep the section concise (5-15 lines)
 
 ## Verification
-- Visually inspect README.md for the new sections
-- Run `markdownlint README.md` if available to check formatting
+- Run every command in the new section from a clean checkout
 ```
 
-### Example 2: Undocumented Public API
+### Example 2: DOCS-I003 Undocumented Public API
 
 **Finding:** 8 exported functions in `src/utils/transform.ts` lack JSDoc (minor)
 
@@ -434,12 +529,12 @@ export function normalizeInput(raw: string): NormalizedData {
 
 ## Verification
 - Run `grep -c '/\*\*' src/utils/transform.ts` — count should increase by 8
-- Run `npx tsc --noEmit` to verify no type errors introduced
+- Run the project's typecheck command to verify no type errors introduced
 ```
 
-### Example 3: No ADR Directory
+### Example 3: DOCS-A002 No ADR Directory
 
-**Finding:** Project has 34 source files but no architectural decision records (minor)
+**Finding:** Team project has 34 source files but no architectural decision records (minor)
 
 ```
 # Fix: Create ADR directory and first decision record
@@ -496,11 +591,10 @@ This dimension is **always applicable** — every project should have documentat
 - Projects with <5 source files: Only check README presence and basic completeness
 - Projects with 5-10 source files: Add inline doc coverage checks
 - Projects with >10 source files: Add ADR presence checks
-- Projects with >50 source files: Increase ADR severity to major
 
 ## Edge Cases
 
-- **Monorepo with multiple READMEs:** Check root README plus any `packages/*/README.md`. Each workspace README is evaluated independently but only the root README missing is critical.
+- **Monorepo with multiple READMEs:** Check root README plus any `packages/*/README.md`. Each workspace README is evaluated independently, but `DOCS-R001` applies only to the root README.
 - **Non-English documentation:** Accept any natural language content — do not flag non-English READMEs.
 - **Auto-generated docs:** If a `docs/` directory exists with generated API docs (typedoc, sphinx, etc.), credit that toward inline doc coverage even if source-level comments are sparse.
 - **README in non-markdown format:** Accept `.rst`, `.txt`, `.adoc` — not just `.md`.

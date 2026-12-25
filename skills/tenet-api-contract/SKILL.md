@@ -21,8 +21,10 @@ APIs are the public contract of a service. Inconsistencies in response shapes, v
 
 Follow `shared/scan-discipline.md` (complete every step, enumerate rather than sample, and §2a:
 report only issues that actually exist), `shared/verification.md` (every finding is confirmed
-against the code before it ships; unconfirmed candidates are dropped, not demoted), and
-`shared/severity.md` (severity is confirmed impact, never a hedge for doubt).
+against the code before it ships; unconfirmed candidates are dropped, not demoted),
+`shared/severity.md` (severity is confirmed impact, never a hedge for doubt),
+`shared/suppressions.md` (honor both mechanisms; set `suppressed` and `suppressed_reason`), and
+`shared/ownership.md` (leave out what another dimension reports).
 
 A finding must exist in this codebase on a path that can run. Do not report hypotheticals, dead
 code, style preferences, or anything an upstream check already prevents. Zero findings for a step
@@ -49,33 +51,31 @@ support:
     - fastapi
     - tauri-commands
     - electron-ipc
-  tree_sitter:
+  heuristic:
     - spring-boot
     - gin
     - echo
     - rails
     - phoenix
-  heuristic:
     - all-others
   note: >
     Native support means the skill understands the framework's routing conventions
     and can precisely extract route handlers, middleware, and response calls.
-    Tree-sitter support uses AST queries for common patterns.
-    Heuristic support uses grep-based pattern matching for HTTP verb + path + status code detection.
+    In the others, grep finds the HTTP verb, path and status code, and every finding is confirmed by reading it.
 ```
 
 ## Applicability Detection
 
 This skill is applicable when ANY of the following are detected:
 
-1. **Express/Fastify/Koa/Hono route handlers** — files containing `app.get(`, `app.post(`, `router.get(`, `fastify.get(`, etc.
+1. **Express/Fastify/Koa/Hono route handlers** — files containing `app.get(`, `usersRouter.post(`, `fastify.get(`, `app.openapi(`, etc.
 2. **Next.js API routes** — files under `pages/api/` or `app/*/route.ts`
 3. **Flask/Django views** — `@app.route`, `@api_view`, `urlpatterns` with view references
 4. **tRPC routers** — `createTRPCRouter`, `publicProcedure`, `protectedProcedure`
 5. **NestJS controllers** — `@Controller`, `@Get()`, `@Post()` decorators
 6. **OpenAPI/Swagger specs** — `openapi.yaml`, `openapi.json`, `swagger.yaml`, `swagger.json`
 7. **GraphQL schemas** — `.graphql` files, `typeDefs`, `gql` tagged templates
-8. **SvelteKit endpoints** — `+server.ts` / `+server.js` files
+8. **SvelteKit endpoints** — `+server.ts` / `+server.js` files, remote functions in `*.remote.ts`
 9. **FastAPI and Go routers** — `@app.get(`, `@router.post(`, `.HandleFunc(`, gin/echo/chi route calls
 10. **Desktop IPC commands** — `#[tauri::command]`, `ipcMain.handle(`
 
@@ -97,7 +97,8 @@ However, if `.healthcheck/toolchain/eslint.json` exists, check for any ESLint fi
 
 Identify which API framework(s) are in use and build a route inventory. **Use the enumeration
 recipes in `shared/entry-points.md`** for every stack present: Express/Fastify/Koa, Hono, tRPC,
-Next.js (App Router, Pages, server actions), SvelteKit, FastAPI/Flask/Django and Go. This
+Next.js (App Router, Pages, server actions), SvelteKit (including remote functions),
+FastAPI/Flask/Django, Go, Tauri and Electron. This
 dimension needs the route list from those recipes, not the auth table that file also describes.
 Enumerate every route; a route that is not in the inventory is not checked by any later step.
 
@@ -113,14 +114,9 @@ git grep -nP "@api_view|class\s+\w+\((\w+\.)?\w*(ViewSet|APIView)\b" -- '*.py'
 git grep -nP "@(Controller|Get|Post|Put|Patch|Delete)\(" -- '*.ts' '*.tsx' '*.js' '*.jsx'
 ```
 
-**Desktop IPC (Tauri, Electron).** Commands the UI calls are an API surface with the same
-consistency concerns:
-```bash
-git grep -nP "#\[tauri::command" -- '*.rs'
-git grep -nP "ipcMain\.(handle|on)\s*\(" -- '*.ts' '*.tsx' '*.js' '*.jsx'
-```
-For these, Steps 2 and 3 apply (return shapes and error shapes across commands). Skip the HTTP
-steps (4 to 8) and mark their checks `skipped`.
+**Desktop IPC (Tauri, Electron) and SvelteKit remote functions.** Commands the UI calls are an API
+surface with the same consistency concerns. For these, Steps 2 and 3 apply (return shapes and error
+shapes across commands). Skip the HTTP steps (4 to 8) and mark their checks `skipped`.
 
 Build a route table:
 
@@ -140,11 +136,18 @@ For each resource (group of routes sharing a base path like `/api/users`), exami
 - Collection endpoints (GET /resources) vs. singleton endpoints (GET /resources/:id) should use consistent wrapping
 
 **Detection method:**
-- Read each handler and look for `res.json(`, `res.send(`, `return Response.json(`, `jsonify(`, `JsonResponse(`
+- Read each handler. These find the response calls:
+
+```bash
+git grep -nP "\b(res|reply|response|c|ctx)\.(json|send|status|code|body|text|sendStatus)\s*\(|\b(Next)?Response\.json\s*\(|\breturn\s+(json|fail)\s*\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' ':!*.test.*' ':!*.spec.*'
+git grep -nP "\b(jsonify|JsonResponse|JSONResponse|Response)\s*\(" -- '*.py' ':(exclude,glob)**/tests/**'
+git grep -nP "\.(JSON|IndentedJSON)\(|json\.NewEncoder\(w\)|http\.Error\(" -- '*.go' ':!*_test.go'
+```
+
 - Extract the top-level keys of the response object
 - Compare across handlers in the same resource group
 
-**Severity:** minor for inconsistent shapes within a resource, major if the inconsistency spans the entire API (no two resources use the same envelope).
+**Severity:** minor (AC-m01). When the inconsistency spans the whole API, report it once.
 
 ### Step 3: Check Error Response Schemas
 
@@ -153,14 +156,21 @@ Examine error handling across all routes:
 **What to check:**
 - Error responses should follow a uniform schema (e.g., `{ error: { code: string, message: string } }`)
 - Different error handlers should not return different shapes (one returning `{ error: "msg" }` and another `{ message: "msg", status: 400 }`)
-- Express error middleware, NestJS exception filters, Flask errorhandlers should be consistent
+- Express error middleware, Hono `app.onError`, NestJS exception filters, Flask errorhandlers should be consistent
+- `application/problem+json` (RFC 9457) is a uniform schema
 
 **Detection method:**
-- Search for error response patterns: `res.status(4`, `res.status(5`, `HttpException`, `abort(`, `raise Http`
+- Search for error response patterns:
+
+```bash
+git grep -nP "\.(status|code|sendStatus)\(\s*[45]\d\d|\b(c|ctx)\.(json|text|body)\(.*,\s*[45]\d\d\s*[,)]|status:\s*[45]\d\d|HT[tT][pP]Exception|\.onError\(|\b(error|fail)\(\s*[45]\d\d|createHttpError|problem\+json" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' ':!*.test.*' ':!*.spec.*'
+git grep -nP "raise\s+\w*(HTTPException|Http404|APIException|ValidationError)|\babort\(|@\w+\.(errorhandler|exception_handler)|status(_code)?\s*=\s*[45]\d\d" -- '*.py' ':(exclude,glob)**/tests/**'
+```
+
 - Extract the response body shape from each error path
 - Check for a centralized error handler vs. ad-hoc error responses
 
-**Severity:** major if no consistent error schema exists, minor if most errors are consistent with a few outliers.
+**Severity:** major if no consistent error schema exists (AC-M02), minor if most errors are consistent with a few outliers (AC-m11). IPC commands that return errors in different shapes with no shared type: minor (AC-m10).
 
 ### Step 4: Validate HTTP Verb Semantics
 
@@ -180,7 +190,7 @@ Check that HTTP methods are used according to their semantics:
 - For POST handlers used for updates: check if the path contains an `:id` param and the handler does a full replacement
 - For PUT handlers: check if the handler merges/patches rather than replaces
 
-**Severity:** major for GET with side effects (violates HTTP spec and breaks caching), minor for PUT/PATCH confusion.
+**Severity:** major for GET with side effects (AC-M01: violates HTTP spec and breaks caching), minor for PUT/PATCH confusion (AC-m05).
 
 ### Step 5: Check Versioning Strategy
 
@@ -196,14 +206,14 @@ Examine how (or if) the API is versioned:
 - Multiple API versions with identical implementations (dead versions)
 - No versioning at all on a public API (info-level suggestion)
 
-**Severity:** minor for mixed strategies, info for missing versioning on public APIs.
+**Severity:** major for mixed strategies with no clear boundary (AC-M06), info for missing versioning on public APIs (AC-i01).
 
 ### Step 6: Validate Idempotency on PUT and DELETE
 
 PUT and DELETE requests MUST be idempotent (calling them N times produces the same result as calling once).
 
 **Detection method:**
-- PUT handlers that use auto-increment IDs or generate new records instead of upserting
+- PUT handlers that use auto-increment IDs or create another record on every call (creating the record at the given ID once is correct)
 - PUT handlers that append to collections rather than replace
 - DELETE handlers that throw errors on already-deleted resources instead of returning 204/404
 
@@ -220,7 +230,7 @@ router.delete('/items/:id', (req, res) => {
 })
 ```
 
-**Severity:** major for non-idempotent PUT, minor for DELETE that errors on missing resources.
+**Severity:** major for non-idempotent PUT (AC-M03), minor for DELETE that fails with a 500 on missing resources (AC-m06).
 
 ### Step 7: Validate Status Codes
 
@@ -234,14 +244,14 @@ Check that HTTP status codes match the operation:
 | Update (PUT/PATCH) | 200 OK | Returns 204 when body is returned |
 | Not Found | 404 | Returns 200 with null/empty |
 | Validation Error | 400 or 422 | Returns 500 |
-| Auth failure | 401 or 403 | Returns 400 or 500 |
+| Auth failure | 401 or 403, or 404 to hide that the resource exists (RFC 9110 §15.5.4) | Returns 400 or 500 |
 
 **Detection method:**
-- Read POST handlers and check for `res.status(201)` vs `res.status(200)` or no explicit status
-- Read DELETE handlers and check for `res.status(204)` or `res.sendStatus(204)`
+- Read POST handlers and check for a 201 (`res.status(201)`, `c.json(body, 201)`, `json(body, { status: 201 })`, `status_code=201`) vs 200 or no explicit status
+- Read DELETE handlers and check for a 204 (`res.sendStatus(204)`, `c.body(null, 204)`, `new Response(null, { status: 204 })`)
 - Flag handlers that return 200 for everything regardless of operation
 
-**Severity:** minor for incorrect but functional status codes (200 instead of 201), major for misleading codes (200 for errors, 500 for validation).
+**Severity:** minor for incorrect but functional status codes (AC-m02, AC-m03) and for validation errors that return 400 in some handlers and 422 in others (AC-m08), major for misleading codes (AC-M05: 200 for errors, 500 for validation), info for a 201 with no `Location` header (AC-i06).
 
 ### Step 8: Check Pagination Consistency
 
@@ -251,28 +261,23 @@ For collection endpoints that return lists, check pagination:
 - All list endpoints should use the same pagination strategy (offset-based, cursor-based, or page-based)
 - Pagination parameters should have consistent names (`page`/`per_page` vs `offset`/`limit` vs `cursor`/`after`)
 - Responses should include pagination metadata consistently (`total`, `next_cursor`, `has_more`)
-- Default and maximum page sizes should be enforced
 
 **Detection method:**
 - Find all GET endpoints that return arrays/lists
 - Check query parameter parsing for pagination params
 - Compare pagination metadata shapes across endpoints
 
-**Severity:** minor for inconsistent parameter naming, major for some endpoints paginated and others returning unbounded lists (performance risk).
+**Severity:** minor (AC-m04). An endpoint that returns an unbounded list belongs to `performance`.
 
 ### Step 9: Additional Checks
 
-**Content-Type consistency:**
-- All JSON endpoints should set `Content-Type: application/json`
-- Mixed content types without Accept header negotiation
-
-**HATEOAS/Links (info only):**
+**HATEOAS/Links (AC-i04, info only):**
 - Note whether the API includes hypermedia links for discoverability
 
-**Rate limiting headers:**
+**Rate limiting headers (AC-i03, info only):**
 - Check if rate limiting headers are set consistently (`X-RateLimit-Limit`, `X-RateLimit-Remaining`)
 
-**OpenAPI/Swagger spec drift:**
+**OpenAPI/Swagger spec (info only: AC-i02 no spec, AC-i05 drift):**
 - If an OpenAPI spec exists, check whether routes in code match the spec
 - Flag undocumented endpoints or spec-only endpoints that don't exist in code
 
@@ -283,9 +288,15 @@ Tauri UI next to its Rust commands), the client's idea of each response is a sec
 contract, and the two drift. Find the client's models and calls:
 
 ```bash
-git grep -nP "struct\s+\w+\s*:\s*[\w, ]*(Codable|Decodable)\b|enum\s+CodingKeys" -- '*.swift'
-git grep -nP "factory\s+\w+\.fromJson\(|_\$\w+FromJson\(" -- '*.dart'
-git grep -nP "\b(fetch|axios\.\w+|ky\.\w+|\$fetch|invoke)\s*(<[^>]+>)?\s*\(\s*['\"\`]" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.svelte' '*.vue' ':!*.test.*' ':!*.spec.*'
+# Client models
+git grep -nP "\b(struct|class|enum|extension)\s+\w+(<[^>]*>)?\s*:\s*[\w, &]*(Codable|Decodable)\b|enum\s+CodingKeys" -- '*.swift' ':!*Tests/*'
+git grep -nP 'factory\s+\w+\.fromJson\(|_\$\w+FromJson\(' -- '*.dart' ':!*_test.dart' ':!*.g.dart' ':!*.freezed.dart'
+# Client calls
+git grep -nP "URLRequest\(|URLSession\.shared|\.appending\(path:" -- '*.swift' ':!*Tests/*'
+git grep -nP "\b(http|_?dio|_?client)\.(get|post|put|patch|delete)\s*[(<]|Uri\.(parse|https?)\(" -- '*.dart' ':!*_test.dart'
+git grep -nP '(?<![\w$.])(fetch|\$fetch|ofetch|axios(\.\w+)?|ky(\.\w+)?|invoke)\s*(<[^(]*>)?\s*\(' -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' ':!*.test.*' ':!*.spec.*'
+# Typed clients: the types come from the server
+git grep -nP "\bhc<|createTRPC\w*|openapi-fetch" -- '*.ts' '*.tsx' '*.js' '*.svelte' '*.vue'
 ```
 
 For each client call that maps to a route in the Step 1 inventory, read the handler's response and
@@ -301,11 +312,33 @@ the client type side by side:
 
 Each needs the usual sentence: "the handler at `file:line` returns X; the client at `file:line`
 expects Y; the request that produces X is Z." Report it at the client line with the server line in
-the description. A shared, generated type (OpenAPI codegen, tRPC, a shared package imported by
-both sides) makes drift impossible for the fields it covers; note it and skip those.
+the description. A shared, generated type (OpenAPI codegen, tRPC, Hono RPC with `hc<AppType>`, SvelteKit
+remote functions, a shared package imported by both sides) makes drift impossible for the fields it
+covers; note it and skip those.
 
-**Severity:** major when a reachable response fails to decode or the call can never succeed;
-minor when the mismatch is tolerated today (an optional field the server never sends).
+**Severity:** major when a reachable response fails to decode or the call can never succeed (AC-M07);
+minor when the mismatch is tolerated today (AC-m09: an optional field the server never sends).
+
+**Breaking change for released apps (only when an installed client calls this API):**
+
+A web client updates with the deploy. An installed app (iOS, Android, desktop, CLI) does not: old versions
+keep calling the new server, also when client and server agree at HEAD. Skip this when the repo and its docs
+show no released app. Otherwise compare the contract with the oldest app release that is still in use:
+
+```bash
+git tag --sort=-creatordate | head -20
+BASE="v1.0.0"                      # the tag of that release
+f="src/routes/users.ts"            # each handler or shared type file from Step 1
+git diff "$BASE" HEAD -- "$f"
+```
+
+Report a change that makes an old version fail: a response field removed, renamed, made nullable or given
+another type; a new required request field; a route, method or command removed or renamed; a new enum value
+that the old client cannot decode. Read the client model at the tag with `git show "$BASE:$f"` to confirm.
+Not findings: added optional fields, a change behind a new version path, and an API that refuses old
+versions with an update prompt.
+
+**Severity:** major (AC-M08).
 
 ### Step 10: Score and Write Report
 
@@ -323,9 +356,9 @@ Write the dimension report to `.healthcheck/reports/api-contract.json`:
 ```json
 {
   "key": "api-contract",
-  "score": 78,
+  "score": 97,
   "weight": 1.0,
-  "skill_version": "1.1.0",
+  "skill_version": "1.2.0",
   "applicable": true,
   "notes": "Examined 24 route handlers across 6 resources. Found inconsistent response shapes in /api/users and /api/orders, GET handler with database writes, and POST returning 200 instead of 201.",
   "metrics": {
@@ -336,12 +369,27 @@ Write the dimension report to `.healthcheck/reports/api-contract.json`:
     "pagination_strategy": "offset",
     "has_openapi_spec": false,
     "response_shape_consistency": 0.75,
-    "error_schema_consistency": 0.90
-  }
+    "error_schema_consistency": 1.0
+  },
+  "checks": [
+    { "name": "Response shapes", "status": "failed", "count": 2 },
+    { "name": "Error schema", "status": "passed", "description": "All errors go through one error middleware" },
+    { "name": "HTTP verbs and idempotency", "status": "failed", "count": 1 },
+    { "name": "Versioning", "status": "passed", "description": "All routes under /v1" },
+    { "name": "Status codes", "status": "failed", "count": 1 },
+    { "name": "Pagination", "status": "passed" },
+    { "name": "Client/server drift", "status": "skipped", "description": "No client in this repo" },
+    { "name": "Released app compatibility", "status": "skipped", "description": "No installed client" }
+  ],
+  "findings": [
+    { "rule_id": "AC-M01", "severity": "major", "title": "GET /api/reports/:id writes to the database", "file": "src/routes/reports.ts", "line": 34, "confidence": "native", ... }
+  ]
 }
 ```
 
-Findings go into the `findings` array following the schema in `shared/schema.json`. Every finding MUST include a `fix_prompt` following `shared/fix_prompt_template.md`.
+The findings behind this score are 1 major (AC-M01) and 3 minor (AC-m01 twice, AC-m02).
+
+Findings go into the `findings` array following the schema in `shared/schema.json`. Every finding MUST include its `rule_id` from `rubric.md` and a `fix_prompt` following `shared/fix_prompt_template.md`.
 
 ## Confidence Tiers
 
@@ -349,8 +397,7 @@ Findings go into the `findings` array following the schema in `shared/schema.jso
 |------|-----------|
 | `deterministic` | OpenAPI spec parsed, route explicitly defined with status code literal |
 | `native` | Framework-aware handler analysis (Express, Flask, tRPC, etc.) |
-| `tree_sitter` | AST-based extraction for supported languages |
-| `heuristic` | Grep-based pattern matching, may produce false positives |
+| `heuristic` | Found by grep in a framework without native support, then confirmed by reading it |
 
 ## Worked fix_prompt Examples
 
@@ -390,7 +437,7 @@ Wrap the single-resource response in the same envelope used by the collection en
 - Preserve all existing fields in the user object — only change the wrapping
 
 ## Verification
-- Run: `npm test -- --grep "users"`
+- Run the project's test command for the users routes
 - Run: `curl localhost:3000/api/users/1` and confirm response is `{ "data": { ... } }`
 - Check that `curl localhost:3000/api/users` still returns `{ "data": [...], "total": N }`
 ```
@@ -402,7 +449,7 @@ Wrap the single-resource response in the same envelope used by the collection en
 
 ## Context
 The GET /api/reports/:id handler generates a report on-demand and writes it to the database
-before returning it. GET requests must be safe and idempotent per RFC 7231. This breaks HTTP
+before returning it. GET requests must be safe and idempotent per RFC 9110. This breaks HTTP
 caching, causes duplicate writes on retries, and violates client expectations.
 
 ## Location
@@ -436,7 +483,7 @@ Specific steps:
 - Do not remove the generateReport function — just move where it is called
 
 ## Verification
-- Run: `npm test -- --grep "reports"`
+- Run the project's test command for the reports routes
 - Run: `curl -X POST localhost:3000/api/reports -d '{"id":"123"}' -H 'Content-Type: application/json'` and confirm 201
 - Run: `curl localhost:3000/api/reports/123` and confirm 200 with saved report
 - Run: `curl localhost:3000/api/reports/nonexistent` and confirm 404
@@ -469,7 +516,7 @@ router.post('/projects', async (req, res) => {
 1. In `src/controllers/projects.ts` line 28, change `res.json({ data: project })` to `res.status(201).json({ data: project })`
 2. Optionally add a `Location` header pointing to the new resource: `res.set('Location', `/api/projects/${project.id}`)`
 3. Check all other POST handlers in the codebase that create resources and apply the same fix:
-   - `grep -rn "router.post\|app.post" src/ --include="*.ts" | grep -v "login\|auth\|search"` (exclude non-creation POST endpoints)
+   - `git grep -nP "(router|app)\.post\(" -- '*.ts'` lists them; skip the ones that do not create a resource (login, search)
 
 ## Constraints
 - Do not change POST endpoints that are actions (login, search, trigger) — only creation endpoints
@@ -477,9 +524,9 @@ router.post('/projects', async (req, res) => {
 - Preserve the response body shape — only the status code changes
 
 ## Verification
-- Run: `npm test`
+- Run the project's test command
 - Run: `curl -s -o /dev/null -w "%{http_code}" -X POST localhost:3000/api/projects -d '{"name":"test"}' -H 'Content-Type: application/json'` and confirm `201`
-- Run: `grep -rn "res.json\|res.send" src/controllers/ --include="*.ts"` to check no other POST creation handlers return 200
+- Run: `git grep -nP "res\.(json|send)\(" -- src/controllers` to check no other POST creation handlers return 200
 ```
 
 ## Output
@@ -498,7 +545,7 @@ router.post('/projects', async (req, res) => {
 - Info findings do NOT affect the score
 - Every finding MUST include a `fix_prompt` following the template in `shared/fix_prompt_template.md`
 - File paths in findings are always repo-relative
-- The `confidence` field must reflect the detection method used (deterministic, native, tree_sitter, heuristic)
+- The `confidence` field must reflect the detection method used (deterministic, native, heuristic)
 
 ## Edge Cases
 

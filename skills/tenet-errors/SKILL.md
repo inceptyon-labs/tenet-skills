@@ -21,8 +21,10 @@ The goal is not to mandate a specific error handling strategy, but to ensure tha
 
 Follow `shared/scan-discipline.md` (complete every step, enumerate rather than sample, and §2a:
 report only issues that actually exist), `shared/verification.md` (every finding is confirmed
-against the code before it ships; unconfirmed candidates are dropped, not demoted), and
-`shared/severity.md` (severity is confirmed impact, never a hedge for doubt).
+against the code before it ships; unconfirmed candidates are dropped, not demoted),
+`shared/severity.md` (severity is confirmed impact, never a hedge for doubt),
+`shared/suppressions.md` (honor both mechanisms; set `suppressed` and `suppressed_reason`), and
+`shared/ownership.md` (leave out what another dimension reports).
 
 A finding must exist in this codebase on a path that can run. Do not report hypotheticals, dead
 code, style preferences, or anything an upstream check already prevents. Zero findings for a step
@@ -37,22 +39,21 @@ support:
     - typescript
     - javascript
     - python
-  tree_sitter:
+  heuristic:
     - go
     - java
-    - ruby
     - kotlin
     - swift
-  heuristic:
-    - php
+    - dart
     - rust
+    - ruby
+    - php
     - c-sharp
     - all-others
   note: >
     Native support means the skill understands the language's error handling idioms
     (try/catch, async/await, Promise chains, except/raise, error boundaries).
-    Tree-sitter support uses AST queries for try/catch block analysis.
-    Heuristic support uses grep-based pattern matching.
+    In the others, grep finds the candidate and every finding is confirmed by reading it.
 ```
 
 ## Toolchain Inputs
@@ -61,7 +62,7 @@ This skill consumes the following toolchain outputs when available:
 
 | File | Used For |
 |------|----------|
-| `.healthcheck/toolchain/semgrep.json` | Pre-computed findings for empty catch blocks, broad exception catches, unhandled errors. Filter findings where `category` is `"errors"` or rule IDs match error-handling patterns. |
+| `.healthcheck/toolchain/semgrep.json` | Pre-computed findings for empty catch blocks, broad exception catches, unhandled errors. Filter findings where `category` is `correctness` or `best-practice` and the rule ID is about error handling. |
 | `.healthcheck/toolchain/eslint.json` | Pre-computed findings for `no-empty`, `no-unused-vars` in catch blocks, `@typescript-eslint/no-floating-promises`, `no-async-promise-executor`. Filter for error-handling-related rules. |
 
 **When toolchain data is available:**
@@ -82,31 +83,32 @@ Scan the codebase to build an inventory of all error handling constructs:
 **JavaScript/TypeScript:**
 ```bash
 # try/catch blocks
-git grep -nP "catch\s*\(" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+git grep -nP "\bcatch\s*[({]" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
 
 # Promise .catch() handlers
-git grep -nP "\.catch\(" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+git grep -nP "\.catch\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
 
 # Async error handling
-git grep -nP "\.then\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' | grep -v "\.catch("
+git grep -nP "\.then\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' | grep -v "\.catch("
 
 # Error boundaries
-git grep -nP "componentDidCatch|ErrorBoundary|getDerivedStateFromError" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+git grep -nP "componentDidCatch|ErrorBoundary|getDerivedStateFromError|errorElement|[eE]rrorComponent|svelte:boundary" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
+git ls-files | grep -E '(^|/)(error|global-error)\.(tsx|jsx|ts|js)$|\+error\.svelte$'
 
 # Global handlers
-git grep -nP "process\.on.*unhandledRejection|process\.on.*uncaughtException|window\.onerror|window\.addEventListener.*error" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+git grep -nP "unhandled[rR]ejection|uncaughtException|window\.onerror|addEventListener\(\s*['\"]error|\.onError\(|\bhandleError\b|\(\s*(err|error)\b[^,)]*,\s*_?req\b" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
 ```
 
 **Python:**
 ```bash
 # try/except blocks
-git grep -nP "except" -- '*.py' | grep -v "test_\|_test\.py\|tests/"
+git grep -nP "^\s*except\b" -- '*.py' ':(exclude,glob)**/test_*' ':!*_test.py' ':(exclude,glob)**/tests/**'
 
 # Bare except
-git grep -nP "except:" -- '*.py'
+git grep -nP "^\s*except\s*:" -- '*.py' ':(exclude,glob)**/test_*' ':!*_test.py' ':(exclude,glob)**/tests/**'
 
 # Broad except
-git grep -nP "except Exception\b|except BaseException" -- '*.py'
+git grep -nP "^\s*except\b.*\b(Exception|BaseException)\b" -- '*.py' ':(exclude,glob)**/test_*' ':!*_test.py' ':(exclude,glob)**/tests/**'
 ```
 
 **Go:**
@@ -114,7 +116,7 @@ git grep -nP "except Exception\b|except BaseException" -- '*.py'
 # Error returns ignored
 git grep -nP "_ = |, _ :=|, _ =" -- '*.go' | grep -v "_test\.go"
 
-# Error not checked
+# Error assignments: check that the lines after each one test err
 git grep -nP "err :=" -- '*.go' | grep -v "if err"
 ```
 
@@ -124,8 +126,10 @@ git grep -nP "err :=" -- '*.go' | grep -v "if err"
 git grep -nP "catch\s*\(" -- '*.java' '*.kt'
 
 # Broad catches
-git grep -nP "catch\s*\(Exception|catch\s*\(Throwable" -- '*.java' '*.kt'
+git grep -nP "catch\s*\(\s*(final\s+)?(\w+\s*:\s*)?(Exception|Throwable)\b" -- '*.java' '*.kt'
 ```
+
+Swift, Dart and Rust have their own searches in Steps 9b to 9d.
 
 ### Step 2: Detect Empty Catch Blocks
 
@@ -139,6 +143,7 @@ catch (e) { }
 catch (err) {
 }
 catch (_) { }
+catch { }
 .catch(() => {})
 .catch(() => { })
 .catch((_) => {})
@@ -181,7 +186,7 @@ catch (Exception e) {
 
 **Exception:** A comment explicitly stating WHY the error is ignored (e.g., `// Expected error during cleanup, safe to ignore because X`) is a deliberate decision, not a finding. Do not report it.
 
-**Severity:** major for empty catch blocks in production code, minor in test/utility code.
+**Severity:** major (`ER-M01`). Test files are out of scope.
 
 ### Step 3: Detect Catch-and-Ignore Patterns
 
@@ -189,10 +194,11 @@ More subtle than empty catch blocks — these catch an error but do nothing mean
 
 **Patterns:**
 ```ts
-// Logs but doesn't rethrow or recover
+// Logs, then carries on as if the save had worked
 catch (err) {
-  console.log(err);  // console.log is not proper error handling
+  console.error(err);
 }
+showToast('Saved');
 
 // Catches and returns a default silently
 catch (err) {
@@ -208,22 +214,24 @@ catch (err) {
 **Detection method:**
 - Read catch block bodies
 - Flag if the block:
-  - Uses `console.log` instead of `console.error` or a proper logger
-  - Returns a default value without logging the error
+  - Returns a default value without logging the error, so the caller cannot tell failure from an empty result
   - Sets a flag without preserving the error for debugging
-  - Does not rethrow, report to error tracking (Sentry, Datadog, etc.), or use a structured logger
+  - Logs the error and lets the code after it report success
+- Which logging call is used (`console.log` or a logger) belongs to `tenet-observability`.
 
-**Severity:** minor — the code acknowledges the error exists but handles it poorly.
+**Severity:** minor (`ER-m01`): the code acknowledges the error exists but handles it poorly.
 
 ### Step 4: Detect Overly Broad Catches
 
-Catching too-general exception types masks specific errors and prevents targeted recovery:
+A handler written for one expected error that also swallows every other one hides real bugs:
 
 **Patterns to flag:**
 ```ts
-// JS/TS: catching everything
-catch (e) {
-  // handles TypeError, SyntaxError, custom errors all the same
+// JS/TS: meant for "file missing", also hides a parse error or a TypeError
+try {
+  return parseSettings(await readFile(path, 'utf8'));
+} catch {
+  return DEFAULT_SETTINGS;
 }
 
 // Python: bare except
@@ -248,12 +256,18 @@ if err != nil {
 }
 ```
 
+JavaScript and TypeScript have no typed catch clause, so every `catch (e)` catches everything. The
+catch itself is not the finding; the finding is a block that treats an unexpected error like the
+expected one without checking it (`instanceof`, `err.code`), rethrowing it or reporting it. The same
+test applies to `except Exception`, `catch (Exception e)` and a Dart `catch` with no `on` type.
+
 **When this is acceptable:**
+- A catch that reports the error and rethrows it, or returns it to the caller as an error
 - Top-level error handlers / middleware (Express error middleware, Django middleware, global exception handler)
 - Process-level handlers (`process.on('uncaughtException')`)
 - Error boundaries in React (by definition catch all render errors)
 
-**Severity:** minor for broad catches in application code, info for broad catches in middleware/boundaries (where it is expected).
+**Severity:** minor (`ER-m02`) in application code. Broad catches in middleware and boundaries are expected and are not findings.
 
 ### Step 5: Detect Unhandled Promise Rejections
 
@@ -281,8 +295,9 @@ Promise.all([fetchA(), fetchB()]);  // rejection from either unhandled
 - Scan for function calls that return Promises (async functions, fetch, DB operations)
 - Check if the return value is awaited, chained with `.catch()`, or assigned to a variable that is later awaited
 - Check ESLint findings for `@typescript-eslint/no-floating-promises` if available
+- **Cloudflare Workers** (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc` is tracked): once the response is returned, the runtime can cancel a promise that is neither awaited nor passed to `ctx.waitUntil()` (`c.executionCtx.waitUntil()` in Hono). A `.catch()` handles the rejection but does not keep the work alive, so `sendEmail(id).catch(log); return c.json(ok)` is still a finding: the email may never be sent.
 
-**Severity:** major for unhandled rejections in request handlers or critical paths, minor for fire-and-forget in background tasks (still flag, but lower severity).
+**Severity:** major (`ER-M02`) in request handlers or critical paths, minor (`ER-m06`) for fire-and-forget in background tasks. If later code relies on the missing result or on the order, `tenet-correctness` reports it.
 
 ### Step 6: Detect Error Swallowing in Async Iteration
 
@@ -311,7 +326,7 @@ async function* generate() {
 - Find all stream creation (createReadStream, createWriteStream, pipeline) and check for `.on('error')` or pipeline error callback
 - Find async generators and check call sites for error handling
 
-**Severity:** major for streams without error handlers (causes process crash), minor for for-await without try/catch.
+**Severity:** major (`ER-M04`) for streams without error handlers (causes process crash), minor (`ER-M06`) for a for-await or generator whose rejection neither the function nor its callers handle.
 
 ### Step 7: Detect Inconsistent Error Types
 
@@ -338,7 +353,22 @@ throw { status: 404, message: "not found" }  // in yet another
 - If the project defines custom error classes, flag places that throw generic Errors or strings
 - If the project has NO custom error classes, this is an info-level suggestion
 
-**Severity:** minor for inconsistent error types when custom classes exist, info for suggesting custom error classes.
+**Severity:** minor (`ER-m03`) for inconsistent error types when custom classes exist, info (`ER-i01`) for suggesting custom error classes.
+
+### Step 7b: Check the Global Handlers
+
+Find the last-resort handler of each runtime in the project (Step 1): Express error middleware, Hono
+`app.onError`, SvelteKit `handleError`, Django middleware, `process.on('unhandledRejection')`, a
+`window` `error` or `unhandledrejection` listener. Note which framework versions are in use:
+
+```bash
+git grep -nP "\"(express|hono|next|@sveltejs/kit|fastify|koa)\"\s*:" -- '*package.json'
+```
+
+- The handler does nothing with the error (no log, no report, no response): major (`ER-C01`).
+- An error tracking SDK is imported but off in the production config (`enabled: false`, empty `dsn`): major (`ER-C02`).
+- An awaited call can reject where nothing receives it: an async handler on Express 4, which does not forward rejected promises, or an async `setInterval` or event-emitter callback with no try/catch: major (`ER-M07`). Express 5 and Hono pass a rejected handler to their error handler, and SvelteKit passes it to `handleError`, so a query without try/catch in one of their handlers is not a finding.
+- A long-running Node server with no `unhandledRejection` handler, or no error tracking service anywhere in the dependencies: info (`ER-i04`, `ER-i02`).
 
 ### Step 8: Detect Missing Error Boundaries in React
 
@@ -346,7 +376,7 @@ React error boundaries prevent a single component error from crashing the entire
 
 **Detection method:**
 - Check if the project uses React (look for `react` in package.json, `.tsx`/`.jsx` files)
-- Find existing error boundaries: `componentDidCatch`, `getDerivedStateFromError`, or common libraries (`react-error-boundary`)
+- Find existing error boundaries (Step 1): `componentDidCatch`, `getDerivedStateFromError`, common libraries (`react-error-boundary`), or a framework's own form: Next.js `error.tsx` and `global-error.tsx`, React Router `errorElement` or an exported `ErrorBoundary`, TanStack Router `errorComponent`. Each of these counts as a boundary
 - Check route-level components and layout components for boundary wrapping
 - Flag if NO error boundary exists anywhere in a React project
 - Flag if error boundaries exist but major routes/layouts are not wrapped
@@ -364,7 +394,9 @@ function App() {
 }
 ```
 
-**Severity:** major if no error boundary exists in a React project, minor if boundaries exist but do not cover major routes.
+**Severity:** major (`ER-M03`) if no error boundary exists in a React project, minor (`ER-m07`) if boundaries exist but do not cover major routes, info (`ER-i05`) for a fallback with no message and no way to retry.
+
+This step is for React. SvelteKit renders its own error page when a route has no `+error.svelte`, so a missing one is not a finding.
 
 ### Step 9: Detect Missing Timeout Handling on Network Calls
 
@@ -395,12 +427,45 @@ response = requests.get(url)  // default: no timeout
 - Find database client calls and check for query timeout configuration
 - For Python: find `requests.get/post/put/delete` without `timeout=` parameter
 
-**Severity:** major for network calls in request handlers without timeouts (can cause cascading failures), minor for background/batch jobs.
+**Severity:** major (`ER-M05`) for network calls in request handlers without timeouts (can cause cascading failures), minor (`ER-m05`) for background/batch jobs.
+
+### Step 9b: Swift (Skip if the Census Shows No Swift)
+
+```bash
+git grep -nP "\btry[?!]|\bcatch\b|\bTask(\.detached)?\s*(\([^)]*\))?\s*\{" -- '*.swift' ':!*Tests/*'
+```
+
+Read each hit and report only these:
+
+- **Discarded failure of a write.** `try?` on a save, delete, file write or upload whose failure the user or caller needs to know about: `try? modelContext.save()`. Major (`ER-M08`). `try?` on a read whose `nil` is handled, or on `Task.sleep`, is not a finding.
+- **Empty `catch`.** Same rule as Step 2 (`ER-M01`).
+- **Throwing `Task` nobody awaits.** In `Task { try await upload() }` a thrown error is lost. `ER-M08` when the task writes something, otherwise `ER-m06`.
+- **`try!` on runtime data** (a network response, a user's file, a decoded payload): the app crashes. Major (`ER-M09`). On a bundled resource or a literal it is not a finding.
+
+### Step 9c: Dart and Flutter (Skip if the Census Shows No Dart)
+
+```bash
+git grep -nP "\bcatch\s*\(|\}\s*on\s+[\w.]+\s*\{|\.catchError\(|\bunawaited\(" -- '*.dart' ':!*_test.dart'
+git grep -nP "FlutterError\.onError|PlatformDispatcher\.instance\.onError|runZonedGuarded" -- '*.dart'
+```
+
+- **Empty `catch` or `on` block, or a `.catchError((_) {})`.** Same rule as Step 2 (`ER-M01`).
+- **Discarded failure of a write**, including `unawaited(save())` with no error handler. Major (`ER-M08`).
+- **Error reporter wired to one hook only.** `FlutterError.onError` receives errors from Flutter's own callbacks (build, layout, paint). Errors outside them, such as in an async button handler, go to `PlatformDispatcher.instance.onError`. An app that reports from one and not the other loses the rest. Minor (`ER-m09`). `runZonedGuarded` around `runApp` also covers the second group.
+
+### Step 9d: Rust (Skip if the Census Shows No Rust)
+
+```bash
+git grep -nP "\blet\s+_\s*=|\.ok\(\)\s*;|\.(unwrap|expect)\(" -- '*.rs' ':(exclude,glob)**/tests/**'
+```
+
+- **Discarded `Result` of a write.** `let _ = fs::write(path, body);` or `.ok();` on a write, delete or send whose failure matters. Major (`ER-M08`). A `send` or `emit` to a receiver that may have gone away normally is not a finding.
+- **`unwrap()` or `expect()` on runtime input**: a file's contents, a request body, a command argument, a network response. It panics instead of returning an `Err` the caller can show. Major (`ER-M09`). Not findings: `Mutex::lock().unwrap()`, a literal or compiled-in value, a value checked just above, startup code that should stop the program, code under `#[cfg(test)]`.
 
 ### Step 10: Import Toolchain Findings
 
 If `.healthcheck/toolchain/semgrep.json` exists:
-- Read and filter findings where `category == "errors"` or `rule_id` matches error handling patterns
+- Read findings where `category` is `correctness` or `best-practice` and `rule_id` or `message` is about error handling (`catch`, `except`, `unhandled`, `promise`, `swallow`)
 - Map to the standard finding schema
 - Set `confidence: "deterministic"`
 - Deduplicate against findings from Steps 2-9 (prefer toolchain findings when they overlap)
@@ -427,11 +492,11 @@ Write the dimension report to `.healthcheck/reports/errors.json`:
 ```json
 {
   "key": "errors",
-  "score": 64,
+  "score": 87,
   "weight": 1.3,
-  "skill_version": "1.1.0",
+  "skill_version": "1.2.0",
   "applicable": true,
-  "notes": "Examined 87 try/catch blocks and 34 Promise chains. Found 4 empty catch blocks, 6 unhandled Promise rejections, no error boundary in React app, and 12 fetch calls without timeout handling.",
+  "notes": "Examined 87 try/catch blocks and 34 Promise chains. 5 major and 6 minor findings: 4 empty catch blocks in src/services/, 6 unhandled Promise rejections in 2 handlers, no error boundary in the React app, 12 fetch calls without a timeout.",
   "metrics": {
     "try_catch_count": 87,
     "promise_catch_count": 34,
@@ -445,12 +510,23 @@ Write the dimension report to `.healthcheck/reports/errors.json`:
     "has_global_error_handler": true,
     "has_error_tracking_service": false,
     "toolchain_findings_imported": 7,
+    "suppressed_count": 0,
     "languages_analyzed": ["typescript", "javascript"]
-  }
+  },
+  "checks": [
+    { "name": "Empty catch blocks", "status": "failed", "count": 4, "description": "Read 87 catch blocks" },
+    { "name": "Unhandled promises", "status": "failed", "count": 6, "tool": "eslint" },
+    { "name": "React error boundary", "status": "failed", "count": 1 },
+    { "name": "Global error handler", "status": "passed", "description": "Hono app.onError logs and returns a 500" },
+    { "name": "Network timeouts", "status": "failed", "count": 12 }
+  ],
+  "findings": [
+    { "rule_id": "ER-M01", "severity": "major", "title": "4 empty catch blocks in src/services/", "file": "src/db/connection.ts", "line": 23, "confidence": "native", ... }
+  ]
 }
 ```
 
-Findings go into the `findings` array following the schema in `shared/schema.json`. Every finding MUST include a `fix_prompt` following `shared/fix_prompt_template.md`.
+Findings go into the `findings` array following the schema in `shared/schema.json`. Every finding MUST include its `rule_id` from `rubric.md` and a `fix_prompt` following `shared/fix_prompt_template.md`.
 
 ## Confidence Tiers
 
@@ -458,8 +534,7 @@ Findings go into the `findings` array following the schema in `shared/schema.jso
 |------|-----------|
 | `deterministic` | Finding from Semgrep or ESLint toolchain output |
 | `native` | Language-aware analysis of try/catch bodies, Promise chains, error boundaries |
-| `tree_sitter` | AST-based extraction for Go, Java, Ruby error handling patterns |
-| `heuristic` | Grep-based pattern matching, may produce false positives |
+| `heuristic` | Pattern found by grep in a language without native support, then confirmed by reading it |
 
 ## Worked fix_prompt Examples
 
@@ -517,7 +592,7 @@ try {
 - Preserve the retry loop structure
 
 ## Verification
-- Run: `npm test -- --grep "database\|connection"`
+- Run the project's test command for `src/db/connection.ts`
 - Stop the database and start the application — confirm error is logged with context
 - Confirm the application fails to start (not silently continue) after max retries
 ```
@@ -571,7 +646,9 @@ sendNotification(req.params.id, 'order_confirmed').catch((err) => {
 });
 ```
 
-Choose Option A if the team prefers await-style, Option B if fire-and-forget is intentional.
+Choose Option A if the team prefers await-style, Option B if fire-and-forget is intentional. On
+Cloudflare Workers, Option B must also keep the work alive after the response: wrap the whole
+expression in `ctx.waitUntil(...)`.
 
 ## Constraints
 - Do not make the order confirmation depend on notification success — the order update is the primary operation
@@ -579,8 +656,8 @@ Choose Option A if the team prefers await-style, Option B if fire-and-forget is 
 - Do not remove the sendNotification call entirely
 
 ## Verification
-- Run: `npm test -- --grep "order"`
-- Search for other floating promises: `grep -rn "sendNotification\|sendEmail\|publishEvent" src/ --include="*.ts" | grep -v "await\|\.catch\|\.then"`
+- Run the project's test command for `src/handlers/orders.ts`
+- Search for other floating promises: `git grep -nP "\b(sendNotification|sendEmail|publishEvent)\(" -- '*.ts' '*.tsx' | grep -v "await\|\.catch\|\.then"`
 - Verify no `UnhandledPromiseRejection` warnings in test output
 ```
 
@@ -665,7 +742,7 @@ function App() {
 - Run: `npm test`
 - Temporarily add `throw new Error('test')` in a route component, confirm the fallback renders instead of a white screen
 - Remove the test throw after verifying
-- Run: `grep -rn "ErrorBoundary" src/` to confirm the boundary is in place
+- Run: `git grep -n "ErrorBoundary"` to confirm the boundary is in place
 ```
 
 ## Output
@@ -675,16 +752,16 @@ function App() {
 ## Constraints
 
 - NEVER flag catch blocks in test files as production issues — test code often has intentionally loose error handling
-- NEVER flag `catch` blocks that contain a clear explanatory comment (e.g., `// Expected: file may not exist`) as empty — reduce to info
+- NEVER flag `catch` blocks that contain a clear explanatory comment (e.g., `// Expected: file may not exist`), at any severity
 - NEVER flag Go's `if err != nil { return err }` pattern as "catch-and-ignore" — that IS proper Go error handling
 - NEVER flag Python's `except KeyboardInterrupt` or `except SystemExit` as "broad catch"
-- ALWAYS check if the project has a global error handler (Express middleware, Django middleware, process.on) before flagging individual catch blocks
+- ALWAYS check if the project has a global error handler (Step 7b) before flagging individual catch blocks
 - ALWAYS prefer toolchain findings (Semgrep, ESLint) over grep-based findings when both exist — toolchain findings are more precise
 - Scoring math is pure arithmetic: `100 - (5 * critical + 2 * major + 0.5 * minor)`, floor 0, ceil 100, round to integer
 - Info findings do NOT affect the score
 - Every finding MUST include a `fix_prompt` following the template in `shared/fix_prompt_template.md`
 - File paths in findings are always repo-relative
-- The `confidence` field must reflect the detection method used (deterministic, native, tree_sitter, heuristic)
+- The `confidence` field must reflect the detection method used (deterministic, native, heuristic)
 - Group findings when possible — "4 empty catch blocks in src/services/" is one finding, not four
 
 ## Edge Cases
@@ -692,6 +769,6 @@ function App() {
 - **Monorepo:** Analyze each package/service independently. An error boundary in the web app package does not cover the admin panel package.
 - **Generated code:** If catch blocks are in generated files (e.g., protobuf stubs, GraphQL codegen), note in the finding and reduce to info severity.
 - **Legacy migration:** If the project is migrating from callbacks to async/await, flag floating Promises but note the migration context in the finding.
-- **Server-side rendering:** In SSR React apps, error boundaries behave differently — `componentDidCatch` does not fire during SSR. Note this in the finding and suggest try/catch in `getServerSideProps` or loader functions.
+- **Server-side rendering:** In SSR React apps, error boundaries behave differently — `componentDidCatch` does not fire during SSR. Note this in the finding and suggest try/catch in `getServerSideProps` or loader functions, or an `error.tsx` in the Next.js App Router.
 - **Deno / Bun:** These runtimes handle unhandled rejections differently from Node.js. Adjust severity based on runtime detection from package.json or config files.
-- **Intentional fire-and-forget:** If an async call has a `.catch()` that logs and discards, this is acceptable. Only flag completely unhandled rejections.
+- **Intentional fire-and-forget:** If an async call has a `.catch()` that logs and discards, this is acceptable, except on Cloudflare Workers without `waitUntil` (Step 5).

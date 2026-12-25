@@ -19,6 +19,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Publishable-key handling in `tenet-secrets`** — Firebase web config, Stripe `pk_`, Supabase `anon`, and other public-by-design keys are no longer reported as critical; their private counterparts still are.
 - **Security eval fixtures + scorer** — `evals/fixtures/security-recall/` (20 planted vulnerabilities across 12 classes + 9 safe decoys) with `evals/score-fixtures.py` to measure recall and precision per class, plus two new eval entries.
 
+- **Public statements** — for an app in a store or a public site, `tenet-privacy-data` compares the privacy policy, support pages and store text with what the code sends and to whom (`PRIV-DISC-001`–`006`), and checks the app's own uploads against its Apple privacy manifest (`PRIV-IOS-004`). `[privacy]` in `.healthcheck.toml` says where the policy is and when to report trackers that start before consent.
+- **UX review in the report** — when a project has a `ux-heuristic-review` run under `.ux-review/`, the report shows its score and date next to accessibility. It does not change a Tenet score.
+- **Search tests** — `evals/test-searches.py` runs the search commands from the skill files, in bash and zsh, against small planted files in `evals/searches/`. It also checks that every command parses and that no `git grep -E` uses `\b`, `\s`, `\d` or `\w`. It needs no model and takes seconds.
+- **`shared/ownership.md`** — says which dimension reports a defect that several could report, so one defect is scored once.
+- **`rule_id` on every finding** (`shared/schema.json`). The orchestrator also sends it as `rule`, the field the dashboard shows and searches. Suppressions match on it, so `[suppressions]` and `tenet-ignore` now work in every dimension. Performance, complexity and solid rules had no IDs and now do (`PERF-001`–`047`, `COMP-001`–`007`, `SOLID-001`–`020`).
+- **New security checks** — Firestore, Storage and Realtime Database rules and Supabase row level security (`SEC-RULES-001`–`004`), MCP servers (`SEC-LLM-003`), and Tauri 2 capability files.
+- **Error handling for Swift, Dart and Rust** in `tenet-errors` (`ER-M08`, `ER-M09`, `ER-m09`), a check of each runtime's global error handler, and the Cloudflare Workers `waitUntil` rule.
+- **zizmor** in the toolchain, for GitHub Actions security. `tenet-build-ci` reports untrusted triggers, script injection and broad permissions.
+- **lizard** in the toolchain, for Swift. `tenet-complexity` uses its measured complexity and function length, including SwiftUI `body`, in place of a hand count.
+- **actionlint and syft output** is read by tested commands. A lockfile that does not record licenses no longer turns every package into a missing-license finding (Rust licenses are read with `cargo metadata`), and shellcheck `info` and `style` results no longer lower the build-ci score.
+- **Native accessibility** — `tenet-accessibility` audits SwiftUI and Flutter, and checks blocked zoom, removed focus outlines and keyboard traps. The reference is now WCAG 2.2.
+- **Cloudflare Workers configuration** — `tenet-infra-cloud` checks Wrangler environments for missing bindings and for a second public URL. `tenet-observability` checks Workers logs, traces and source maps.
+- **Secrets exposed to the browser** — `tenet-secrets` reports a private key behind a public prefix such as `VITE_` or `NEXT_PUBLIC_`, judges tracked env files by content, and masks every value it prints.
+- **Dead code** — `tenet-debt` finds unused files, exports and scripts, using knip, vulture or periphery results when the project has them.
+- **Tests that cannot fail** — `tenet-testing` reads test bodies for missing assertions, un-awaited assertions, over-mocking and fixed sleeps. Its searches cover Swift Testing, Flutter, Rust, Workers and Playwright.
+- **Documentation accuracy** — `tenet-docs` checks that documented commands, links and paths exist, and that `AGENTS.md` and `CLAUDE.md` agree.
+- **Release rules** — `tenet-release-ops` checks notarization and the stores' minimum SDKs. `tenet-build-ci` reports runtimes past end of life.
+- **Install scripts, release cooldown and publishing credentials** in `tenet-supply-chain-license`.
+- **Released app versions** — `tenet-api-contract` reports API changes that break an installed app (`AC-M08`).
+- **`tenet-database-migrations`** catches D1 table rebuilds that delete child rows, and schema pushes that accept data loss in a deploy script. Every rule has an ID.
+- **`[accessibility] urls`** in `.healthcheck.toml`. axe and pa11y test a running page, so they run only when this is set.
+
 ### Changed
 
 - `tenet-security` and `tenet-secrets` now require a verification/refute pass before emitting any `major`/`critical`, capture the offending line as evidence, and reference the shared protocols. Grep commands use `git grep` with proper excludes (no more bare recursive grep or fragile `$(git ls-files)`).
@@ -35,13 +57,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Project scale** (`shared/project-scale.md`, optional `[project] scale` in `.healthcheck.toml`). `tenet-release-ops`, `tenet-supply-chain-license`, `tenet-infra-cloud` and `tenet-database-migrations` classify the project as `solo` or `team` and report absence-of-process findings (no runbook, no staging, no SBOM, deploying from a developer machine) as `info` at solo scale. Defects in something the project does have are never scaled. Those four skills also gained concrete search commands for each step.
 - **`tenet-database-migrations`: on-device stores** (Step 5b). SwiftData, Core Data, Room, sqflite and Drift: destructive fallbacks that delete the store, a version raised with no upgrade path, non-lightweight SwiftData changes with no migration plan, and models CloudKit cannot hold. `CREATE INDEX CONCURRENTLY` is no longer raised for SQLite, D1 or MySQL.
 - **Smaller fixes.** `tenet-supply-chain-license` no longer flags copyleft dependencies in a project that is itself GPL or AGPL, and recognizes Swift, CocoaPods, Flutter and Ruby lockfiles. `tenet-infra-cloud` rates a Compose-published database port by where the host runs. `tenet-release-ops` covers store and updater releases and adds two unscaled checks (deploying uncommitted state, continuing past a failed step). `tenet-testing` focus-marker pattern no longer matches CSS `auto-fit`. Orchestrator reports its real version.
+- **Swift correctness fixture** (`evals/fixtures/correctness-swift/`): a small SwiftUI app with 11 planted logic bugs and 10 safe look-alikes.
+- **Swift in `tenet-correctness`** — actors across an `await`, unfinished StoreKit transactions, struct copies, ranges that crash at zero and dates across daylight saving. New rule `CORR-ERR-001`, for a failure treated as a valid result.
 - **Correctness and privacy fixtures** (`evals/fixtures/correctness-recall/`, `evals/fixtures/privacy-recall/`). The answer key sits outside the scanned `project/` directory and the code has no plant or decoy markers. `evals/score-fixtures.py` now scores any dimension and credits a plant that a systemic finding lists in its description. First runs on Fable: correctness 13/13 found, privacy 10/10 with no decoy false positives; see `evals/fixtures/README.md`.
 - **Specialists are no longer model-invocable.** All 20 dimension skills and `tenet-toolchain` set `disable-model-invocation: true` and their `when_to_use` is limited to explicit Tenet phrases, so a casual "find bugs" or "security audit" no longer launches a dashboard-format audit that expects toolchain outputs. Use the orchestrator or `/tenet-skills:tenet-<dim>` directly. The orchestrator's `--setup` flag is gone; run `/tenet-skills:tenet-toolchain-setup` yourself.
+
+- **Severity changes that move existing scores.** `tenet-complexity` and `tenet-solid` stop at `major`. In `tenet-errors`, a silent global handler and disabled error tracking are `major` instead of `critical`. In `tenet-security`, CORS `*` with credentials is `major`, because browsers reject that pair; a reflected origin with credentials is `critical`. No CI (`info` for a solo project), a missing lockfile, a copyleft dependency in a proprietary product and a missing README are `major` instead of `critical`. An axe `critical` is `major`. A container that runs as root is `major`. Unmeasured test coverage is `minor`, and a project with no tests is charged once.
+- **Semgrep results are candidates.** Their severity comes from the rubric after the finding is confirmed, not from semgrep's own level.
+- **`tenet-correctness` 1.2.0** detects responses that arrive out of order, per-request state in module scope, `undefined` ORM filters, and transactions the database driver does not support.
+- **`tenet-performance` 1.2.0** reports sequential independent awaits, covers Drizzle, Neon and D1, skips re-render checks when React Compiler is on, and reports a missing index only when it can name the query that needs it.
+- **`tenet-errors` 1.2.0** recognizes Next.js, React Router and TanStack Router error boundaries, and no longer reports an explained empty catch or a plain `catch (e)`.
+- **`tenet-solid` 1.1.0** exempts switches whose exhaustiveness the compiler checks. **`tenet-complexity` 1.1.0** measures every file the toolchain has no result for.
+- **`tenet-dependencies` 1.1.0** rates vulnerabilities by CVSS, one level lower for dev-only packages, and takes release dates from the registry's version data.
+- **`tenet-observability` 1.1.0** applies its checks by project type. Workers that log through `console` are no longer reported.
+- **`tenet-privacy-data` 1.2.0** finds personal fields in any schema file, covers Sentry 11, and corrects the iOS permission and privacy manifest rules.
+- **`tenet-debt` 1.1.0** counts a marker only inside a comment and ages it to the audited commit. Hardcoded credentials are left to `tenet-secrets`, and predictable tokens to `tenet-security` (`SEC-RAND-*` is removed).
+- **tfsec is gone**; trivy scans Terraform, Kubernetes and Dockerfiles. Terraform findings now come only from `tenet-infra-cloud`, and `SEC-IAC-001`–`004` are removed. `npm audit` is replaced by the audit command of the package manager that matches the lockfile.
 
 - Mutation testing report ingestion for the Testing dimension, including Phase 1 informational reporting and Phase 2 opt-in score bonus behavior.
 - Standard mutation metrics for dashboard drilldowns, including provider, scope, score, rating, killed/survived/timed-out counts, worst files, and bonus applied.
 - Toolchain/setup guidance for discovering mutation reports and optional Swift/Muter configuration without running mutation tools from Tenet by default.
 - Repo-hygiene trust signals (parity with GitHub Guard's Trust Report): `tenet-docs` now flags a missing `SECURITY.md` (DOCS-R012/R013); `tenet-supply-chain-license` now checks for an explicit LICENSE file/metadata and for unsigned recent commits; `tenet-security` now detects pipe-to-shell installers, package lifecycle hooks running arbitrary commands, and install scripts requiring elevated privileges (SEC-INSTALL-001..003).
+
+### Fixed
+
+- **A crashed audit no longer raises the score.** A dimension that failed was left out of the composite. It is now reported with `score: null`, the run is marked partial, and it is not uploaded unless `--allow-partial` is passed.
+- **Secrets no longer reach the reports.** gitleaks runs with `--redact`, raw trufflehog values are removed, the orchestrator masks credentials before it writes the report, and `.healthcheck/` contains a `.gitignore` that ignores everything in it.
+- **Toolchain commands that could not work:** gocyclo has no `-json` flag, axe was given a folder instead of a URL, `npm audit` failed on pnpm, yarn and bun projects, and the osv-scanner command used the v1 syntax. A tool that fails is now listed in `tools_failed`.
+- **Security searches that missed common code:** Hono request accessors, mass assignment through a variable, path traversal (the search discarded its input), `!==` secret comparisons, Next.js handlers exported as `const`, and `package.json` or install scripts outside the repo root.
+- **Error and performance searches that missed common code:** `catch {}` without a binding, Svelte and Vue files, lowercase SQL, and queries inside `forEach`, `map` and `while`.
+- **False alarms:** `bun.lock` counts as a lockfile, and coverage that is configured but has no local report is not a finding.
+- **Other searches that missed common code:** database URLs and newer key formats, `SET DATA TYPE` and renames in migrations, Compose ports, `uv` and `bun` manifests, `@pytest.mark.skip`, and Hono, SvelteKit and FastAPI routes.
+- **Parallel audits no longer delete each other's scratch files.**
+- Test folders at the repo root are excluded from searches that skip tests.
 
 ## [1.0.0] - 2026-04-17
 

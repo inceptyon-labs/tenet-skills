@@ -1,0 +1,147 @@
+[
+  {
+    "id": "errors-js-catch",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "\\bcatch\\s*[({]",
+    "files": {
+      "web/a.ts": ["try { a() } catch {}", "try { b() } catch { /* later */ }", "try { c() } catch (e) {}", "load().catch(report)", "const catchAll = 1"],
+      "web/Page.svelte": "try { save() } catch (e) {}",
+      "web/run.mjs": "try { go() } catch{ }"
+    },
+    "expect": ["web/a.ts:1", "web/a.ts:2", "web/a.ts:3", "web/Page.svelte:1", "web/run.mjs:1"],
+    "reject": ["web/a.ts:5"]
+  },
+  {
+    "id": "errors-promise-catch",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "\"\\.catch\\(\"",
+    "files": { "web/Page.svelte": ["load().catch(report)", "try { a() } catch (e) {}"] },
+    "expect": ["web/Page.svelte:1"],
+    "reject": ["web/Page.svelte:2"]
+  },
+  {
+    "id": "errors-boundary-code",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "getDerivedStateFromError|errorElement",
+    "files": {
+      "web/router.tsx": "createBrowserRouter([{ path: '/', element: <Root />, errorElement: <RootError /> }])",
+      "web/route.tsx": "createFileRoute('/')({ errorComponent: Oops })",
+      "web/App.tsx": "<ErrorBoundary fallback={<Oops />}>",
+      "web/Panel.svelte": "<svelte:boundary onerror={report}>",
+      "web/form.tsx": "const errorMessage = 'x'"
+    },
+    "expect": ["web/router.tsx", "web/route.tsx", "web/App.tsx", "web/Panel.svelte"],
+    "reject": ["web/form.tsx"]
+  },
+  {
+    "id": "errors-boundary-files",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "global-error",
+    "files": {
+      "web/app/dashboard/error.tsx": "x",
+      "web/app/global-error.jsx": "x",
+      "web/src/routes/+error.svelte": "x",
+      "web/lib/http-error.ts": "x",
+      "web/lib/error.test.ts": "x"
+    },
+    "expect": ["web/app/dashboard/error.tsx", "web/app/global-error.jsx", "web/src/routes/+error.svelte"],
+    "reject": ["http-error", "error.test"]
+  },
+  {
+    "id": "errors-global-handlers",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "uncaughtException",
+    "files": {
+      "api/index.ts": ["app.onError((err, c) => c.text('x', 500))", "process.on('unhandledRejection', report)", "app.use((err: Error, req, res, next) => next())", "const onerous = 1"],
+      "web/hooks.server.ts": "export const handleError = ({ error }) => report(error)",
+      "web/main.ts": ["window.addEventListener('unhandledrejection', report)", "window.addEventListener('error', report)", "window.addEventListener('resize', layout)"]
+    },
+    "expect": ["api/index.ts:1", "api/index.ts:2", "api/index.ts:3", "web/hooks.server.ts:1", "web/main.ts:1", "web/main.ts:2"],
+    "reject": ["api/index.ts:4", "web/main.ts:3"]
+  },
+  {
+    "id": "errors-python-except",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "\"^\\s*except\\b\"",
+    "files": {
+      "jobs/latest_run.py": ["try:", "    go()", "except ValueError:", "    pass", "# everything except this"],
+      "tests/helpers.py": "except ValueError:",
+      "test_sync.py": "except ValueError:"
+    },
+    "expect": ["jobs/latest_run.py:3"],
+    "reject": ["jobs/latest_run.py:5", "tests/helpers.py", "test_sync.py"]
+  },
+  {
+    "id": "errors-python-bare-except",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "except\\s*:",
+    "files": { "jobs/run.py": ["except:", "except ValueError:"] },
+    "expect": ["jobs/run.py:1"],
+    "reject": ["jobs/run.py:2"]
+  },
+  {
+    "id": "errors-python-broad-except",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "(Exception|BaseException)\\b\" -- '*.py'",
+    "files": { "jobs/run.py": ["except Exception as e:", "except (OSError, Exception):", "except BaseException:", "except OrderException:"] },
+    "expect": ["jobs/run.py:1", "jobs/run.py:2", "jobs/run.py:3"],
+    "reject": ["jobs/run.py:4"]
+  },
+  {
+    "id": "errors-java-kotlin-broad-catch",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "(Exception|Throwable)\\b",
+    "files": {
+      "app/A.java": ["} catch (Exception e) {", "} catch (final Throwable t) {", "} catch (IOException e) {"],
+      "app/B.kt": ["} catch (e: Exception) {", "} catch (e: IOException) {"]
+    },
+    "expect": ["app/A.java:1", "app/A.java:2", "app/B.kt:1"],
+    "reject": ["app/A.java:3", "app/B.kt:2"]
+  },
+  {
+    "id": "errors-framework-versions",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "(express|hono|next",
+    "files": { "api/package.json": ["{ \"dependencies\": {", "  \"express\": \"^4.21.0\",", "  \"express-session\": \"^1.0.0\" } }"] },
+    "expect": ["api/package.json:2"],
+    "reject": ["api/package.json:3"]
+  },
+  {
+    "id": "errors-swift",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "-- '*.swift'",
+    "files": {
+      "App/Store.swift": ["try? modelContext.save()", "let item = try! decoder.decode(Item.self, from: data)", "} catch {", "Task { try await upload() }", "Task.detached(priority: .low) { try await sync() }", "try await context.save()", "try await Task.sleep(for: .seconds(1))"],
+      "AppTests/StoreTests.swift": "try? store.save()"
+    },
+    "expect": ["App/Store.swift:1", "App/Store.swift:2", "App/Store.swift:3", "App/Store.swift:4", "App/Store.swift:5"],
+    "reject": ["App/Store.swift:6", "App/Store.swift:7", "StoreTests"]
+  },
+  {
+    "id": "errors-dart",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "\\bunawaited\\(",
+    "files": { "lib/save.dart": ["try { a(); } catch (_) {}", "} on FormatException {", "load().catchError((_) {});", "unawaited(save());", "extension Pad on String {", "await save();"] },
+    "expect": ["lib/save.dart:1", "lib/save.dart:2", "lib/save.dart:3", "lib/save.dart:4"],
+    "reject": ["lib/save.dart:5", "lib/save.dart:6"]
+  },
+  {
+    "id": "errors-flutter-hooks",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "runZonedGuarded\" --",
+    "files": { "lib/main.dart": ["FlutterError.onError = report;", "PlatformDispatcher.instance.onError = (e, s) => true;", "runApp(const App());"] },
+    "expect": ["lib/main.dart:1", "lib/main.dart:2"],
+    "reject": ["lib/main.dart:3"]
+  },
+  {
+    "id": "errors-rust",
+    "file": "skills/tenet-errors/SKILL.md",
+    "contains": "-- '*.rs'",
+    "files": {
+      "src-tauri/src/lib.rs": ["let _ = fs::write(path, body);", "fs::remove_file(path).ok();", "let v: Item = serde_json::from_str(&body).unwrap();", "let n = arg.parse::<u32>().expect(\"number\");", "let _guard = lock.lock();", "let n = arg.parse().unwrap_or(0);", "let v = parse(&body)?;"],
+      "tests/it.rs": "run().unwrap();"
+    },
+    "expect": ["lib.rs:1", "lib.rs:2", "lib.rs:3", "lib.rs:4"],
+    "reject": ["lib.rs:5", "lib.rs:6", "lib.rs:7", "tests/it.rs"]
+  }
+]

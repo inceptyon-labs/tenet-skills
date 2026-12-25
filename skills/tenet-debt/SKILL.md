@@ -1,6 +1,6 @@
 ---
 name: tenet-debt
-description: "Audits TODO/FIXME debt, commented code, deprecated APIs, stubs, and temporary flags."
+description: "Audits TODO/FIXME debt, commented code, deprecated APIs, stubs, temporary flags, and dead code."
 when_to_use: "tenet debt, tenet-debt dimension, Tenet technical debt audit. Run via /tenet-skills:tenet-orchestrator or directly with /tenet-skills:tenet-debt."
 model: sonnet
 disable-model-invocation: true
@@ -11,7 +11,7 @@ allowed-tools: Bash Read Grep Glob Write
 
 > *"Debt compounds in silence."*
 
-Detects and ages technical debt markers across any language: TODO/FIXME/HACK/XXX comments, commented-out code blocks, deprecated API usage, stub implementations, and feature flags that outlived their "temporary" intent. All detection is grep-based with git blame aging, requiring no external toolchain dependencies.
+Detects and ages technical debt markers across any language: TODO/FIXME/HACK/XXX comments, commented-out code blocks, deprecated API usage, stub implementations, feature flags that outlived their "temporary" intent, and files, exports and scripts that nothing uses. Detection is search plus git history; it also reads knip, periphery or vulture results when the project already uses one of them.
 
 ## Purpose
 
@@ -21,25 +21,35 @@ Technical debt is invisible until it compounds into a crisis. This skill surface
 
 Follow `shared/scan-discipline.md` (complete every step, enumerate rather than sample, and §2a:
 report only issues that actually exist), `shared/verification.md` (every finding is confirmed
-against the code before it ships; unconfirmed candidates are dropped, not demoted), and
-`shared/severity.md` (severity is confirmed impact, never a hedge for doubt).
+against the code before it ships; unconfirmed candidates are dropped, not demoted),
+`shared/severity.md` (severity is confirmed impact, never a hedge for doubt),
+`shared/suppressions.md` (honor both mechanisms; set `suppressed` and `suppressed_reason`), and
+`shared/ownership.md` (leave out what another dimension reports: credentials belong to
+`tenet-secrets`, unused packages to `tenet-dependencies`).
 
-A finding must exist in this codebase on a path that can run. Do not report hypotheticals, dead
-code, style preferences, or anything an upstream check already prevents. Zero findings for a step
-is the normal result on healthy code; do not fill a step to show you looked. Do not overthink it:
-read the code and its context, decide, move on.
+A finding must exist in this codebase. This dimension owns dead code, old comments and
+commented-out code, so the "is it dead code?" and "is it in a comment?" refutations in
+`shared/verification.md` do not apply here; for unused code, Step 6b says what to confirm instead. Do
+not report hypotheticals or style preferences. Zero findings for a step is the normal result on
+healthy code; do not fill a step to show you looked. Do not overthink it: read the code and its
+context, decide, move on.
+
+Severities live in `rubric.md` only. This file names the rule ID; look the severity up there. Report
+one finding per rule and list every occurrence in it as `file:line`. One piece of code gets one
+finding: a TODO on a stub is part of the stub finding, and a stub nothing calls is unused code.
 
 ## Language Support Matrix
 
 ```yaml
 support:
   native: [all]
-  note: "All detection is grep-based and language-agnostic. Comment syntax detection covers all major languages. Git blame aging works on any file tracked by git."
+  note: "Marker and comment detection works on text in any language. Comment syntax detection covers all major languages. Git blame aging works on any file tracked by git."
 ```
 
 ## Toolchain Inputs
 
-This skill does not consume `.healthcheck/toolchain/` files. It operates independently using `grep` and `git blame` directly on the repository.
+If `.healthcheck/toolchain/eslint.json` exists, use its `no-deprecated` results in Step 4. Everything
+else comes from `git grep`, `git ls-files` and `git blame` on the repository.
 
 ## Comment Syntax Reference
 
@@ -58,212 +68,218 @@ The skill recognizes comment markers across languages:
 
 ## Procedure
 
-### Step 0: Ensure Git Repository
+### Step 0: Check the Git History
 
 ```bash
-git rev-parse --git-dir >/dev/null 2>&1 || { echo "Not a git repository. Cannot age debt markers."; exit 1; }
+git rev-parse --is-shallow-repository
 ```
 
-If not a git repo, all findings default to `minor` severity since aging is impossible. Log a warning.
+- `false`: ages are reliable.
+- `true`: blame dates are wrong in a shallow clone, because every old line is attributed to the oldest
+  fetched commit. Do not age anything. Report markers as `DEBT-001` and say so in `notes`.
+- An error means this is not a git repository. Add `--no-index` to every `git grep`, skip what needs
+  history, and report markers as `DEBT-001`.
 
-### Step 1: Scan for TODO/FIXME/HACK/XXX Markers
+Every age in this skill is measured to the date of the audited `HEAD` commit, not to today, so the
+same commit always gets the same score.
 
-Search the entire repo (respecting `.gitignore`) for debt markers:
+### Step 1: Scan for TODO/FIXME/HACK/XXX Markers and Age Them
+
+This search only accepts a marker inside a comment, so a `todo` variable or an `xxx` placeholder
+string does not match. It prints the age in days, then the line, oldest first:
 
 ```bash
-# Get the file list from git to respect .gitignore
-git grep -niP '\b(TODO|FIXME|HACK|XXX|KLUDGE|WORKAROUND)\b'
+HEAD_TIME=$(git show -s --format=%ct HEAD)
+while IFS=: read -r f n text; do
+  t=$(git blame -L "$n,$n" --porcelain -- "$f" | awk '/^author-time /{print $2}')
+  printf '%d %s:%s:%s\n' "$(( (HEAD_TIME - t) / 86400 ))" "$f" "$n" "$text"
+done < <(git grep -nIP '(?:(?<![:\w])//|/\*|^\s*\*|<!--|\{-|(?:^|\s)#|(?:^|\s)--\s).*?\b(?:(?:TODO|FIXME|HACK|XXX|KLUDGE|WORKAROUND)\b|(?i:todo|fixme|hack)[(:])' -- \
+  ':!*.md' ':!*.mdx' ':!*.lock' ':!*-lock.*' ':!*.min.*' ':!*.svg' ':!*.snap' ':(exclude,glob)**/vendor/**' ':(exclude,glob)**/third_party/**' ':(exclude,glob)**/Pods/**') | sort -rn
 ```
 
-For each match, capture:
-- File path (repo-relative)
-- Line number
-- The full line content
-- The marker type (TODO, FIXME, HACK, XXX, KLUDGE, WORKAROUND)
-- Any inline annotation (e.g., `TODO(username):`, `FIXME @jira-123`)
+If the repository has a `.git-blame-ignore-revs` file, add
+`--ignore-revs-file .git-blame-ignore-revs` to `git blame`, so a reformatting commit does not reset
+the ages.
 
-Filter out false positives:
-- Skip lines inside `node_modules/`, `vendor/`, `.git/`, `dist/`, `build/`, `__pycache__/`, `.venv/`, `venv/`
-- Skip lines in lockfiles (`package-lock.json`, `yarn.lock`, `Gemfile.lock`, `poetry.lock`, `go.sum`, `Cargo.lock`)
-- Skip lines in generated files (check for `// Code generated` header, `@generated`, `auto-generated`)
+Drop markers in generated files (header `Code generated`, `@generated` or `auto-generated`).
 
-### Step 2: Age Each Marker via Git Blame
+### Step 2: Group Markers by Age
 
-For each debt marker found, determine its age:
+Put each marker in the first group that fits:
 
-```bash
-# For each file:line pair, extract the commit date
-git blame -L <line>,<line> --porcelain <file> | grep '^author-time'
-```
+1. `HACK`, `XXX` or `FIXME` older than 90 days in code that handles auth, payments or data writes →
+   `DEBT-005`. Read the code: the marker must describe that code, not only sit in the same file.
+2. Older than 365 days → `DEBT-004` when these markers are in 5 or more files, otherwise `DEBT-003`.
+3. 90 to 365 days → `DEBT-002`.
+4. Under 90 days → no finding. Count it in `total_markers`.
 
-Convert the epoch timestamp to a date and compute days elapsed:
-
-```bash
-AUTHOR_TIME=$(git blame -L <line>,<line> --porcelain <file> | grep '^author-time' | awk '{print $2}')
-NOW=$(date +%s)
-DAYS_OLD=$(( (NOW - AUTHOR_TIME) / 86400 ))
-```
-
-Classify by age:
-- **< 90 days** → `info` (healthy engineering practice, no penalty)
-- **90-365 days** → `minor` (stale, should be addressed)
-- **> 365 days** → `major` (chronic debt, likely forgotten)
-
-Special escalation rules:
-- `HACK` or `XXX` markers > 90 days → escalate one tier (minor->major, major->critical)
-- Markers with a ticket reference (e.g., `FIXME @JIRA-123`) that is > 365 days → `major` (the ticket may itself be forgotten)
-- Markers in critical paths (auth, payment, data validation files) > 180 days → escalate one tier
+A ticket reference (`TODO(ABC-123)`) does not change the group. A marker is never `critical`: if it
+describes a live security hole or data loss, the dimension that owns that defect reports it.
 
 ### Step 3: Detect Commented-Out Code Blocks
 
-Scan for contiguous blocks of commented-out code (not documentation comments):
+Scan for runs of 5 or more comment lines where more than 60% look like code. Documentation comments
+(`/** */`, `///`, `//!`) are skipped, and one blank line does not end a run:
 
 ```bash
-# Heuristic: a block of 5+ consecutive comment lines where >60% of lines
-# contain code-like patterns (assignments, function calls, control flow)
+git ls-files -z -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.svelte' '*.vue' '*.py' '*.go' '*.java' '*.kt' '*.rb' '*.rs' '*.cs' '*.php' '*.swift' '*.dart' '*.c' '*.cpp' '*.h' '*.sh' '*.sql' '*.css' '*.scss' ':!*.min.*' ':(exclude,glob)**/vendor/**' | xargs -0 awk '
+  function flush() { if (n >= 5 && code > 0.6 * n) printf "%s:%d %d lines\n", file, first, n; n = code = gap = 0 }
+  FNR == 1 { flush(); file = FILENAME; block = doc = 0; hash = (file ~ /\.(py|rb|sh)$/); dash = (file ~ /\.sql$/) }
+  {
+    t = $0; gsub(/^[ \t]+|[ \t\r]+$/, "", t); c = 0
+    if (doc) { if (t ~ /\*\//) doc = 0 }
+    else if (block) { c = 1; if (t ~ /\*\//) block = 0 }
+    else if (t ~ /^\/\*\*/) { if (t !~ /\*\//) doc = 1 }
+    else if (t ~ /^\/\*/) { c = 1; if (t !~ /\*\//) block = 1 }
+    else if (t ~ /^\/\// && t !~ /^\/\/[\/!]/) c = 1
+    else if (hash && t ~ /^#/ && t !~ /^#!/) c = 1
+    else if (dash && t ~ /^--/) c = 1
+    if (!c) { if (t == "" && n && !gap) { gap = 1; next } flush(); next }
+    sub(/^(\/\/|\/\*|\*|#|--)[ \t]*/, "", t)
+    if (!n) first = FNR
+    n++; gap = 0
+    if (t ~ /[;{}]$/ || t ~ /^[\])}]/ || t ~ /^@?[A-Za-z_$][A-Za-z0-9_.$]*\(/ || t ~ /[A-Za-z0-9_\])"] *(=|\+=|-=|:=|=>) *[^ ]/ ||
+        t ~ /^(import|from|return|if|elif|for|while|switch|case|func|fn|function|def|class|const|let|var|await|try|except|guard)[ (].*[(){}:=."]/ ||
+        t ~ /^[A-Za-z_]+: [^ ].*,$/) code++
+  }
+  END { flush() }'
 ```
 
-Code-like patterns inside comments:
-- Assignment: `= `, `+=`, `-=`, `:=`
-- Function calls: `word(`, `word.word(`
-- Control flow: `if `, `else`, `for `, `while `, `return `, `switch `
-- Brackets/braces: `{`, `}`, `[`, `]`
-- Semicolons at end of line: `;$`
-- Import/require: `import `, `require(`, `from `, `use `, `include`
-
-Algorithm:
-1. Walk each file line by line
-2. Track runs of consecutive comment lines (allowing up to 1 blank line gap)
-3. For runs of 5+ lines, check if >60% match code-like patterns
-4. If yes, flag as commented-out code
-
-Severity for commented-out code:
-- 5-15 lines → `minor`
-- 16-50 lines → `major`
-- 50+ lines → `major` (with a note suggesting extraction or deletion)
-
-Age the block using git blame on the first line of the block.
+Open each block. Drop usage examples, ASCII diagrams, sample configuration and license text. Blocks of
+5 to 15 lines go in one `DEBT-010` finding, blocks of 16 or more lines in one `DEBT-011` finding.
 
 ### Step 4: Detect Deprecated API Usage
 
-Scan for common deprecated API patterns:
+Take `no-deprecated` results from the eslint report first (`@typescript-eslint/no-deprecated` knows the
+installed versions). Then search per language:
 
-**JavaScript/TypeScript:**
-- `@deprecated` JSDoc tag in consumed code (not declarations)
-- `arguments` keyword in non-legacy contexts
-- `document.write(`
-- `with (` statements
-- `__proto__` direct access
-- `new Buffer(` (deprecated since Node 6)
-- `url.parse(` (deprecated in favor of `new URL()`)
-- `require('domain')`, `require('sys')`
+```bash
+# JavaScript/TypeScript
+git grep -nP '\bnew Buffer\(|\burl\.parse\(|\bdocument\.write\(|\.__proto__\b|\barguments\.callee\b|^\s*with\s*\(|(?:from|require\()\s*[\x22\x27](?:node:)?(?:domain|sys)[\x22\x27]|\bReactDOM\.(?:render|hydrate|unmountComponentAtNode)\(|\bfindDOMNode\(|react-dom/test-utils' -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.svelte' '*.vue' '*.html'
+# Swift
+git grep -nP '\bNavigationView\b|\.foregroundColor\(|\.cornerRadius\(|\bUIScreen\.main\b|\bUIApplication\.shared\.(?:windows|keyWindow)\b|\.onChange\(of:[^{]*\bperform:' -- '*.swift'
+# Dart
+git grep -nP '\.withOpacity\(|\bWillPopScope\b|\bMaterialState(?:Property)?\b|\btextScaleFactor\b' -- '*.dart'
+# Python
+git grep -nP '^\s*(?:import|from)\s+(?:imp|distutils|cgi|cgitb|crypt|imghdr|pipes|telnetlib)\b|\butcnow\(|\bunittest\.makeSuite\(|\basyncio\.get_event_loop\(' -- '*.py'
+# Go, Java
+git grep -nP '\x22io/ioutil\x22|\bnew (?:Integer|Long|Double|Float|Boolean|Short|Byte|Character)\(' -- '*.go' '*.java'
+```
 
-**Python:**
-- `@deprecated` decorators
-- `imp` module usage (use `importlib`)
-- `optparse` (use `argparse`)
-- `os.popen(` (use `subprocess`)
-- `cgi` module (deprecated in 3.11)
-- `unittest.makeSuite` (removed in 3.13)
-- `asyncio.get_event_loop()` in scripts (use `asyncio.run()`)
-- `typing.Dict`, `typing.List`, `typing.Optional` (use builtins since 3.9)
+Also search for callers of anything the project itself marks deprecated (`@deprecated`,
+`@available(*, deprecated)`, `// Deprecated:`).
 
-**Java:**
-- `@Deprecated` annotations on consumed methods
-- `Date()` constructor (use `java.time`)
-- `StringBuffer` in non-threaded contexts (use `StringBuilder`)
-- `Vector` (use `ArrayList`)
-- `Hashtable` (use `HashMap`)
+Check the version the project targets before choosing the rule. The API still works there →
+`DEBT-020`. It is gone in that version or the next major one → `DEBT-021`:
 
-**Go:**
-- `// Deprecated:` comment convention
-- `ioutil` package (deprecated in Go 1.16)
-- `io/ioutil.ReadAll` (use `io.ReadAll`)
-- `io/ioutil.ReadFile` (use `os.ReadFile`)
+| API | Removed in |
+|---|---|
+| `imp`, `distutils` | Python 3.12 |
+| `cgi`, `cgitb`, `crypt`, `imghdr`, `pipes`, `telnetlib`, `unittest.makeSuite` | Python 3.13 |
+| `asyncio.get_event_loop()` with no running loop | Raises since Python 3.14 |
+| `ReactDOM.render`, `hydrate`, `unmountComponentAtNode`, `findDOMNode`, most of `react-dom/test-utils` | React 19 |
 
-**General:**
-- `console.log` used as debugging (in production code, not test files) — classify as `info` only
-
-Each deprecated API finding:
-- `minor` if the deprecated API still works in current runtime versions
-- `major` if the API is removed or scheduled for removal in the next major version
+An API that is only out of fashion (`optparse`, `typing.Optional`, `StringBuffer`) is not deprecated and
+not a finding. An API that is a vulnerability in this code belongs to `tenet-security`.
 
 ### Step 5: Detect Stub Implementations
 
-Scan for stub/placeholder implementations:
+Scan for stub/placeholder implementations outside tests:
 
 ```bash
-git grep -nP \
-  'throw new Error\(.*(not implemented|TODO|FIXME|stub|placeholder)'
-
-git grep -nP \
-  'raise NotImplementedError|raise NotImplemented'
-
-git grep -nP \
-  'panic\("not implemented"\)|panic\("TODO"\)|unimplemented!\(\)'
-
-git grep -nP \
-  'pass\s*#.*TODO|pass\s*#.*stub|pass\s*#.*implement'
+git grep -nIP '\b(?:\w*Error|\w*Exception|fatalError|preconditionFailure|panic)\s*\(\s*[\x22\x27\x60](?!init\(coder)(?=[^\x22\x27\x60]*(?i:not (?:yet )?implemented|unimplemented|\btodo\b|\bstub\b|placeholder))|\b(?:todo|unimplemented)!\s*\(|\braise NotImplementedError\b|\bNotImplementedException\b|\bUnimplementedError\(|\bUnsupportedOperationException\(\s*\)|=\s*TODO\(|^\s*TODO\(\s*[\x22)]|\bpass\s*#\s*(?i:todo|stub|placeholder|implement)' -- \
+  ':!*.md' ':!*.mdx' ':!*.test.*' ':!*.spec.*' ':!*_test.*' ':!*Tests/*' ':(exclude,glob)**/__tests__/**' ':(exclude,glob)**/test/**' ':(exclude,glob)**/tests/**'
 ```
 
-Stub patterns per language:
-- **JS/TS:** `throw new Error("not implemented")`, `throw new Error("TODO")`, `return undefined // TODO`
-- **Python:** `raise NotImplementedError`, `pass # TODO`, `...  # placeholder`
-- **Go:** `panic("not implemented")`, `panic("TODO")`, `return nil // stub`
-- **Rust:** `unimplemented!()`, `todo!()`
-- **Java:** `throw new UnsupportedOperationException()`
-- **C#:** `throw new NotImplementedException()`
+Also read for stubs with no marker: a function that ignores its arguments and returns a constant,
+`null` or an empty list where its name promises work.
 
-Filter: Skip test files (stubs in tests are normal mocking patterns).
+Not stubs: an abstract method that subclasses override, `fatalError("init(coder:) has not been
+implemented")`, and an error that tells the user a feature is unsupported on purpose.
 
-Severity:
-- Stub in test file → skip (not a finding)
-- Stub in non-test file < 90 days old → `minor`
-- Stub in non-test file > 90 days old → `major`
-- Stub in critical path (auth, payment, validation) → `major` regardless of age
+Age the line as in Step 1. A stub 90 days old or less → `DEBT-030`. Older, or in auth, payment or
+data-write code at any age → `DEBT-031`.
 
 ### Step 6: Detect Long-Lived Feature Flags
 
-Scan for feature flag patterns that have been "temporary" for too long:
+Scan for feature flags that have been "temporary" for too long:
 
 ```bash
-# Common feature flag patterns
-git grep -niP \
-  '(feature_flag|featureFlag|FEATURE_|FF_|feature_toggle|isEnabled|is_enabled)\s*[=(]'
-
-# Environment-variable-based flags
-git grep -nP \
-  'process\.env\.(ENABLE_|DISABLE_|USE_NEW_|FEATURE_|FF_)|os\.environ\.get\(.*(ENABLE_|FEATURE_|FF_)'
-
-# Config-file-based flags
-git grep -niP '"(feature|flag|toggle|experiment)"' -- '*.json' '*.yaml' '*.yml' '*.toml'
+git grep -nIP '(?<![A-Za-z])(?:FEATURE|FF|ENABLE|DISABLE|USE_NEW|EXPERIMENT)_[A-Z][A-Z0-9_]*|\b(?:isEnabled|isFeatureEnabled|featureFlag|feature_flag|useFeatureFlag|getFeatureFlag|useFlag)\(\s*[\x22\x27]' -- \
+  '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' '*.py' '*.go' '*.java' '*.kt' '*.rb' '*.rs' '*.cs' '*.php' '*.swift' '*.dart' '*wrangler.toml' '*wrangler.json' '*wrangler.jsonc' ':!*.test.*' ':!*.spec.*'
 ```
 
-For each flag:
-1. Use `git blame` to determine when the flag was introduced
-2. Check if the flag is used in only one branch of a conditional (dead toggle — always on or always off)
-3. Check for comments like `// temporary`, `// remove after`, `// experiment`
-
-Severity:
-- Flag < 90 days old → `info` (active experiment, no penalty)
-- Flag 90-180 days with `// temporary` comment → `minor`
-- Flag > 180 days → `minor`
-- Flag > 365 days → `major` (this is permanent code pretending to be temporary)
-
-### Step 6b: Cross-Reference Hardcoded Credentials as Debt
-
-Hardcoded credentials are primarily a secrets issue, but they are also technical debt — someone took a shortcut that was never cleaned up. Scan for patterns that the secrets skill would catch, but classify them through a debt lens:
+For each distinct flag, find how many days before `HEAD` its name first appeared:
 
 ```bash
-# Look for hardcoded API keys, tokens, or connection strings in source (not .env files)
-git grep -nP "(api[_-]?key|apiKey|API_KEY|secret[_-]?key|secretKey)\s*[:=]\s*['\"][A-Za-z0-9]" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py' '*.go' '*.java' '*.rb'
+flag="FEATURE_NEW_CHECKOUT"
+echo $(( ($(git show -s --format=%ct HEAD) - $(git log --reverse -S"$flag" --format=%ct | head -n 1)) / 86400 ))
 ```
 
-If found, emit as:
-- `major` — "Hardcoded credential used instead of environment variable" (the debt dimension concerns itself with *why* the shortcut exists and *when* it should be fixed, not the security implication which the secrets skill handles)
-- Use git blame to age these — if > 90 days, the shortcut has calcified into debt
+Then read how it is used. A finding needs a rollout or experiment flag: one that was meant to be
+removed once the new path won. Look for old and new versions of the same code behind it, a comment
+such as `temporary` or `remove after`, or a value that is the same in every environment.
 
-This is intentional overlap with `tenet-secrets`. The secrets skill flags the security severity; the debt skill flags the engineering practice. The dashboard can deduplicate by file+line if desired.
+Not findings: kill switches and operational toggles (`tenet-release-ops` wants those to exist), paid
+entitlement checks, and settings a user or deployer is meant to choose (`ENABLE_METRICS`).
+
+Older than 180 days, or older than 90 days with a comment that calls it temporary → `DEBT-040`. Older
+than 365 days → `DEBT-041`.
+
+### Step 6b: Detect Unused Files, Exports and Scripts
+
+This dimension owns dead code for every other dimension.
+
+**With the project's own tool.** If the project already uses one, take its results:
+
+```bash
+git ls-files -- '*knip.json' '*knip.jsonc' '*knip.ts' '*knip.config.*' '*.periphery.yml'
+git grep -lP '\x22knip\x22\s*:|\[tool\.vulture\]' -- '*package.json' '*pyproject.toml'
+```
+
+- knip: `node_modules/.bin/knip --reporter json --no-exit-code`, when it is installed.
+- vulture: `vulture`, when it is on the `PATH`. It reads `[tool.vulture]` itself.
+- periphery needs a full build. Do not run it; use a report the project already has.
+
+Do not install anything. Leave unused packages in the output to `tenet-dependencies`.
+
+**Without one.** This prints names that are declared once and never mentioned again outside tests.
+Find each declaration with `git grep -nw`:
+
+```bash
+comm -12 \
+  <(git grep -hoP '^\s*export\s+(?:default\s+)?(?:declare\s+|abstract\s+|async\s+)*(?:function\*?|class|const|let|enum|interface|type)\s+\K[A-Za-z_$][\w$]*|^\s*(?:(?:public|open|internal|private|fileprivate|final|static|abstract|data|sealed|pub(?:\([^)]*\))?|async|@\w+)\s+)*(?:func|fun|fn|def|class|struct|enum|protocol|interface|trait|object|actor|mixin)\s+(?:\([^)]*\)\s*)?\K(?!__)[A-Za-z_]\w*' -- \
+    '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' '*.py' '*.go' '*.java' '*.kt' '*.rb' '*.rs' '*.cs' '*.php' '*.swift' '*.dart' \
+    ':!*.d.ts' ':!*.test.*' ':!*.spec.*' ':!*_test.*' ':!*Tests/*' ':(exclude,glob)**/__tests__/**' ':(exclude,glob)**/test/**' ':(exclude,glob)**/tests/**' | sort -u) \
+  <(git grep -hoIP '[A-Za-z_$][\w$]*' -- ':!*.lock' ':!*-lock.*' ':!*.min.*' ':!*.svg' ':!*.test.*' ':!*.spec.*' ':!*_test.*' ':!*Tests/*' ':(exclude,glob)**/__tests__/**' ':(exclude,glob)**/test/**' ':(exclude,glob)**/tests/**' | sort | uniq -u)
+```
+
+Source files and scripts whose name nothing mentions:
+
+```bash
+git ls-files -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.svelte' '*.vue' '*.py' '*.rb' '*.dart' '*.sh' '*.css' '*.scss' \
+  ':!*.d.ts' ':!*.config.*' ':!*.test.*' ':!*.spec.*' ':!*_test.*' ':!*__init__.py' ':(exclude,glob)**/__tests__/**' ':(exclude,glob)**/test/**' ':(exclude,glob)**/tests/**' ':(exclude,glob)**/migrations/**' |
+awk -F/ 'NR == FNR { seen[$0]; k = split($0, p, "."); for (i = 1; i <= k; i++) seen[p[i]]; t = $0; sub(/\.[^.]*$/, "", t); seen[t]; next }
+  { b = $NF; sub(/\.[^.]*$/, "", b); if (!(b in seen)) print }' \
+  <(git grep -hoIP '[\w$@+.-]+' -- ':!*.lock' ':!*-lock.*' ':!*.min.*' ':!*.svg' ':!*.test.*' ':!*.spec.*' ':(exclude,glob)**/__tests__/**' ':(exclude,glob)**/test/**' ':(exclude,glob)**/tests/**') -
+```
+
+**Confirm every candidate, from either source, before reporting it.** Drop it when one of these applies:
+
+- A framework loads it by name or location: Next.js `page`/`layout`/`route`, SvelteKit `+page`, Astro
+  pages, a Worker's `export default`, Durable Object and Workflow classes named in the Wrangler config.
+- It is loaded dynamically. Search for `import.meta.glob`, `require.context`, `import(` with a
+  variable, `importlib`, `NSClassFromString` and `Class.forName`, and read what they can reach.
+- The platform or a library calls it: protocol and delegate methods, overrides, `@objc`, `@main`,
+  `#Preview`, `#[tauri::command]`, `@pragma('vm:entry-point')`, decorated or annotated handlers.
+- It is public API: reachable from `exports` or `main` in a published package, a Swift package's
+  library product, or a published crate.
+- A person or a scheduler runs it: a script with usage notes, or one named in a cron job, a CI file or
+  the documentation.
+
+Unused source files → `DEBT-050`. Unused exports, functions and types in files that are used →
+`DEBT-051`. Scripts that nothing references and nothing explains → `DEBT-052`. A file used only by its
+own tests is unused.
 
 ### Step 7: Compute Score
 
@@ -283,11 +299,11 @@ Write the dimension report to `.healthcheck/reports/debt.json`:
 ```json
 {
   "key": "debt",
-  "score": 78,
+  "score": 93,
   "weight": 1.1,
-  "skill_version": "1.0.1",
+  "skill_version": "1.1.0",
   "applicable": true,
-  "notes": "Found 14 aged TODO/FIXME markers (3 over a year old), 2 commented-out code blocks totaling 34 lines, and 1 stub implementation in production code.",
+  "notes": "2 major, 7 minor. 14 markers older than 90 days (3 over a year), 2 commented-out blocks totaling 34 lines, 1 stub in production code, 2 old rollout flags, 1 unused file and 3 unused exports.",
   "metrics": {
     "total_markers": 22,
     "aged_markers_90d": 14,
@@ -297,28 +313,54 @@ Write the dimension report to `.healthcheck/reports/debt.json`:
     "deprecated_api_usages": 4,
     "stub_implementations": 1,
     "stale_feature_flags": 2,
+    "unused_files": 1,
+    "unused_exports": 3,
     "median_marker_age_days": 142,
-    "oldest_marker_age_days": 892
+    "oldest_marker_age_days": 892,
+    "suppressed_count": 0
   },
-  "findings": [ ... ]
+  "checks": [
+    { "name": "TODO and FIXME age", "status": "failed", "count": 2, "description": "14 of 22 markers are older than 90 days" },
+    { "name": "Commented-out code", "status": "failed", "count": 2, "description": "Blocks of 12 and 22 lines" },
+    { "name": "Deprecated APIs", "status": "failed", "count": 1, "description": "1 API used in 4 places" },
+    { "name": "Stub implementations", "status": "failed", "count": 1 },
+    { "name": "Feature flags", "status": "failed", "count": 1, "description": "2 rollout flags older than 180 days" },
+    { "name": "Unused files, exports and scripts", "status": "failed", "count": 2, "description": "Reference search; 11 candidates read" }
+  ],
+  "findings": [
+    {
+      "dimension": "debt",
+      "rule_id": "DEBT-031",
+      "severity": "major",
+      "title": "exportToCSV has been a stub for 140 days",
+      "description": "exportToCSV throws \"not implemented\" and the orders page still offers a CSV button that calls it (src/pages/Orders.tsx:88).",
+      "file": "src/export/csvExporter.ts",
+      "line": 23,
+      "snippet": "throw new Error(\"not implemented — waiting on CSV library decision\");",
+      "confidence": "native",
+      "fix_prompt": "..."
+    }
+  ]
 }
 ```
 
-Each finding follows the schema in `shared/schema.json` and includes a `fix_prompt` following the template in `shared/fix_prompt_template.md`.
+The example prints one of its nine findings. Each finding follows the schema in `shared/schema.json`, carries its `rule_id` from the rubric, and includes a `fix_prompt` following the template in `shared/fix_prompt_template.md`.
 
 ## Confidence Tiers
 
 | Detection Method | Confidence |
 |---|---|
-| TODO/FIXME/HACK/XXX grep match + git blame age | `deterministic` |
+| TODO/FIXME/HACK/XXX comment match + git blame age | `deterministic` |
 | Commented-out code block (heuristic ratio) | `heuristic` |
 | Deprecated API usage (pattern match) | `native` |
 | Stub implementation (pattern match) | `native` |
-| Feature flag age (git blame) | `heuristic` |
+| Feature flag age (git log) | `heuristic` |
+| Unused code from knip, periphery or vulture, confirmed | `native` |
+| Unused code from the reference search, confirmed | `heuristic` |
 
 ## fix_prompt Examples
 
-### Example 1: Old TODO Comment (major — over 365 days)
+### Example 1: DEBT-003 Old TODO Comment (minor — over 365 days, one file)
 
 ```
 # Fix: Remove or resolve ancient TODO comment
@@ -330,7 +372,7 @@ implemented or removed if the feature was abandoned.
 ## Location
 - File: src/services/userService.ts
 - Line: 87
-- Dimension: debt / major
+- Dimension: debt / minor
 
 ## Current behavior
 ```typescript
@@ -351,11 +393,11 @@ async function createUser(data: CreateUserDTO): Promise<User> {
 
 ## Verification
 - `grep -rn "TODO.*rate limit" src/services/userService.ts` should return no results
-- `npm test` passes
+- Run the project's test command for `src/services/userService.ts`
 - If rate limiting was added, test with rapid successive calls to verify it works
 ```
 
-### Example 2: Commented-Out Code Block (minor — 12 lines)
+### Example 2: DEBT-010 Commented-Out Code Block (minor — 12 lines)
 
 ```
 # Fix: Remove commented-out code block
@@ -396,17 +438,16 @@ code provides no value — it adds confusion, bloats diffs, and is already prese
 
 ## Verification
 - `grep -c "processRefund" src/payments/processor.ts` should return 0
-- `npm test` passes (the commented code was not executed, so tests should be unaffected)
+- Run the project's test command for `src/payments/processor.ts` (the commented code was not executed, so tests should be unaffected)
 ```
 
-### Example 3: Stub Implementation (major — in production code, 140 days old)
+### Example 3: DEBT-031 Stub Implementation (major — in production code, 140 days old)
 
 ```
 # Fix: Implement or remove stub in production code
 
 ## Context
-A `NotImplementedError` stub has been sitting in the data export module for over 4 months.
-Stub implementations in production code are time bombs — callers may assume the function works.
+`exportToCSV` has thrown "not implemented" for over 4 months. Callers may assume the function works.
 
 ## Location
 - File: src/export/csvExporter.ts
@@ -433,21 +474,21 @@ export function exportToCSV(data: ExportableData[], options: ExportOptions): str
 
 ## Verification
 - `grep -rn "not implemented" src/export/csvExporter.ts` should return no results
-- `npm test` passes
+- Run the project's test command for `src/export/csvExporter.ts`
 - If implemented: verify with a simple test case that the output is valid CSV
 ```
 
 ## Constraints
 
-- **Pure grep + git blame:** No external toolchain tools required. This skill is self-contained.
-- **Respect .gitignore:** Always use `git ls-files` as the file list source. Never scan `node_modules/`, `vendor/`, or other excluded directories.
+- **No installs:** Everything works with git alone. Use a dead-code tool only when the project already has it.
+- **Respect .gitignore:** Always use `git ls-files` or `git grep` as the file list source. Never scan `node_modules/`, `vendor/`, or other excluded directories.
 - **Age is authoritative:** The git blame date is the ground truth for how old a debt marker is. Do not infer age from comment text like "added 2023-01-15" — always use blame.
 - **No false positives from tests:** Stubs in test files are mocking patterns, not debt. Skip them.
 - **No false positives from generated code:** Skip files with `@generated`, `// Code generated`, or similar headers.
+- **No secret values:** If an old comment or commented-out block contains a credential, leave the value out of the title, description, snippet and fix_prompt. `tenet-secrets` reports it.
 - **Scoring is arithmetic, not judgment:** Apply the formula mechanically. No LLM discretion in scoring.
 - **Every finding needs a fix_prompt:** Even `info`-level findings must include an actionable fix_prompt.
-- **Batch git blame calls:** For performance, batch blame calls per file rather than per line. Use `git blame --porcelain <file>` to get all lines at once, then extract specific line dates.
-- **Cap findings:** If a file has 50+ TODO markers, report the file-level aggregate rather than 50 individual findings. Note the count and age distribution.
+- **One finding per rule:** 50 TODO markers of the same age group are one finding with the count, the age range and the oldest 20 locations. The rubric's severities already allow for that; do not escalate again.
 
 ## Output
 

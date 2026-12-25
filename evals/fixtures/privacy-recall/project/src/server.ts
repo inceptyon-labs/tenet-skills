@@ -4,6 +4,7 @@ import { requestLogger } from "./middleware/requestLogger";
 import { signup } from "./api/signup";
 import { deleteAccount } from "./api/deleteAccount";
 import { addPaymentMethod } from "./api/payment";
+import { nearestPitch } from "./api/pitches";
 import { requestReset, completeReset } from "./auth/reset";
 import { recordLogin } from "./lib/audit";
 import { sendWelcome } from "./lib/mailer";
@@ -28,6 +29,7 @@ app.post("/login", async (c) => {
   return c.json({ ok: true });
 });
 app.post("/account/payment-method", async (c) => c.json(await addPaymentMethod(c.req.header("x-user")!, await c.req.json())));
+app.post("/pitches/nearest", async (c) => c.json(await nearestPitch(await c.req.json())));
 app.delete("/account", async (c) => c.json(await deleteAccount(c.req.header("x-user")!)));
 app.post("/auth/reset", async (c) => c.json(await requestReset((await c.req.json()).email)));
 app.post("/auth/reset/complete", async (c) => c.json(await completeReset(await c.req.json())));

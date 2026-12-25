@@ -11,88 +11,94 @@ Info findings do NOT affect the score.
 
 ## Finding Categories
 
+This is the only severity table for the debt dimension. Every finding carries the `rule_id` of its row.
+Report **one finding per rule** and list every occurrence in it. The escalation triggers in
+`shared/severity.md` (5+ files, critical path, age over 90 days) are already built into the rows, so do
+not escalate again. No rule here is `critical`: debt that causes a security hole, data loss or an outage
+is reported by the dimension that owns that defect.
+
+Ages run from the commit that introduced the line to the audited `HEAD` commit.
+
 ### 1. TODO/FIXME/HACK/XXX/KLUDGE/WORKAROUND Comments
 
-| Condition | Severity |
-|---|---|
-| Marker < 90 days old | `info` |
-| Marker 90-365 days old | `minor` |
-| Marker > 365 days old | `major` |
-| HACK or XXX marker > 90 days old | escalate one tier |
-| Any marker in critical path (auth, payment, validation) > 180 days | escalate one tier |
+| Rule | Condition | Severity |
+|---|---|---|
+| `DEBT-001` | Markers whose age is unknown (shallow clone, or not a git repository) | `info` |
+| `DEBT-002` | Markers 90-365 days old | `minor` |
+| `DEBT-003` | Markers more than 365 days old, in fewer than 5 files | `minor` |
+| `DEBT-004` | Markers more than 365 days old, in 5 or more files | `major` |
+| `DEBT-005` | `HACK`, `XXX` or `FIXME` more than 90 days old, about code that handles auth, payments or data writes | `major` |
 
-**Detection:** `grep -n -i -E '\b(TODO|FIXME|HACK|XXX|KLUDGE|WORKAROUND)\b'` across `git ls-files`.
+Each marker counts under one rule, `DEBT-005` first. Markers under 90 days old are counted in metrics
+and are not a finding.
 
-**Aging:** `git blame --porcelain` on each file, extract `author-time` for flagged lines.
+**Detection:** the marker must be inside a comment (SKILL.md Step 1). Markdown, lockfiles, vendored and
+generated files are excluded.
 
-**Exclusions:**
-- Files in `node_modules/`, `vendor/`, `dist/`, `build/`, `__pycache__/`, `.venv/`
-- Lockfiles (`package-lock.json`, `yarn.lock`, `Gemfile.lock`, `poetry.lock`, `go.sum`, `Cargo.lock`)
-- Generated files (headers: `@generated`, `// Code generated`, `auto-generated`)
+**Confidence:** `deterministic`
 
 ### 2. Commented-Out Code Blocks
 
-| Condition | Severity |
-|---|---|
-| Block of 5-15 commented lines with >60% code-like patterns | `minor` |
-| Block of 16-50 commented lines with >60% code-like patterns | `major` |
-| Block of 50+ commented lines | `major` |
+| Rule | Condition | Severity |
+|---|---|---|
+| `DEBT-010` | Blocks of 5-15 commented lines, more than 60% of them code | `minor` |
+| `DEBT-011` | Blocks of 16 or more commented lines, more than 60% of them code | `major` |
 
-**Detection:** Walk each file, track runs of consecutive comment lines (1 blank line gap allowed). For runs of 5+ lines, check if >60% match code-like patterns: assignments (`=`, `+=`, `:=`), function calls (`word(`), control flow (`if`, `else`, `for`, `while`, `return`), brackets/braces, semicolons, import/require statements.
-
-**Aging:** `git blame` on the first line of the block.
+**Detection:** SKILL.md Step 3, then open the block. Documentation comments and usage examples are not
+findings.
 
 **Confidence:** `heuristic`
 
 ### 3. Deprecated API Usage
 
-| Condition | Severity |
-|---|---|
-| Deprecated API still functional in current runtime | `minor` |
-| Deprecated API removed or scheduled for removal in next major version | `major` |
+| Rule | Condition | Severity |
+|---|---|---|
+| `DEBT-020` | Deprecated API that still works in the version the project targets | `minor` |
+| `DEBT-021` | API removed in the version the project targets, or in the next major version | `major` |
 
-**Detection:** Pattern-match against known deprecated APIs per language:
-
-- **JS/TS:** `new Buffer(`, `url.parse(`, `document.write(`, `with (`, `__proto__`, `require('domain')`, `require('sys')`
-- **Python:** `imp` module, `optparse`, `os.popen(`, `cgi` module, `typing.Dict`/`List`/`Optional` (3.9+)
-- **Java:** `Date()` constructor, `StringBuffer` in non-threaded contexts, `Vector`, `Hashtable`
-- **Go:** `ioutil` package, `io/ioutil.ReadAll`, `io/ioutil.ReadFile`
+One finding per rule, with the APIs and their locations grouped inside it. The API list and removal
+versions are in SKILL.md Step 4.
 
 **Confidence:** `native`
 
 ### 4. Stub Implementations
 
-| Condition | Severity |
-|---|---|
-| Stub in test file | skip (not a finding) |
-| Stub in non-test file < 90 days old | `minor` |
-| Stub in non-test file > 90 days old | `major` |
-| Stub in critical path (auth, payment, validation) | `major` regardless of age |
+| Rule | Condition | Severity |
+|---|---|---|
+| `DEBT-030` | Stub in non-test code, 90 days old or less | `minor` |
+| `DEBT-031` | Stub in non-test code more than 90 days old, or in auth, payment or data-write code at any age | `major` |
 
-**Detection patterns:**
-- JS/TS: `throw new Error("not implemented")`, `throw new Error("TODO")`
-- Python: `raise NotImplementedError`, `pass # TODO`, `pass # stub`
-- Go: `panic("not implemented")`, `panic("TODO")`
-- Rust: `unimplemented!()`, `todo!()`
-- Java: `throw new UnsupportedOperationException()`
-- C#: `throw new NotImplementedException()`
+Stubs in tests, abstract methods and deliberate "unsupported" errors are not findings. When age is
+unknown, use `DEBT-030` unless the critical-path condition applies.
 
 **Confidence:** `native`
 
 ### 5. Long-Lived Feature Flags
 
-| Condition | Severity |
-|---|---|
-| Flag < 90 days old | `info` |
-| Flag 90-180 days with `// temporary` comment | `minor` |
-| Flag > 180 days | `minor` |
-| Flag > 365 days | `major` |
+| Rule | Condition | Severity |
+|---|---|---|
+| `DEBT-040` | Rollout or experiment flag more than 180 days old, or more than 90 days old and marked temporary | `minor` |
+| `DEBT-041` | Rollout or experiment flag more than 365 days old | `major` |
 
-**Detection:** Pattern-match on `feature_flag`, `featureFlag`, `FEATURE_`, `FF_`, `feature_toggle`, `isEnabled`, `is_enabled`, plus `process.env.ENABLE_*` / `os.environ.get("FEATURE_*")` patterns.
+Kill switches, operational toggles, entitlement checks and user or deployer settings are not findings.
+When age is unknown, report no flag finding.
 
-**Aging:** `git blame` on the line where the flag is declared or first used.
+**Aging:** the first commit that contains the flag's name.
 
 **Confidence:** `heuristic`
+
+### 6. Unused Files, Exports and Scripts
+
+| Rule | Condition | Severity |
+|---|---|---|
+| `DEBT-050` | Source files that nothing imports or loads | `minor` |
+| `DEBT-051` | Exported symbols, functions or types that nothing uses, in files that are used | `minor` |
+| `DEBT-052` | Standalone scripts that nothing references and nothing explains | `info` |
+
+Confirm each one against framework entry points, dynamic loading and public API (list in SKILL.md Step
+6b). An unconfirmed candidate is dropped. Unused packages belong to `tenet-dependencies`.
+
+**Confidence:** `native` from knip, periphery or vulture; `heuristic` from the reference search
 
 ## Metrics Tracked
 
@@ -103,11 +109,14 @@ Info findings do NOT affect the score.
 | `aged_markers_365d` | Markers older than 365 days |
 | `commented_out_blocks` | Number of commented-out code blocks (5+ lines) |
 | `commented_out_lines` | Total lines across all commented-out blocks |
-| `deprecated_api_usages` | Count of deprecated API pattern matches |
+| `deprecated_api_usages` | Places that use a deprecated API |
 | `stub_implementations` | Count of stub/placeholder implementations in non-test code |
-| `stale_feature_flags` | Feature flags older than 90 days |
+| `stale_feature_flags` | Rollout or experiment flags reported under `DEBT-040` or `DEBT-041` |
+| `unused_files` | Files and scripts confirmed unused |
+| `unused_exports` | Exported symbols, functions and types confirmed unused |
 | `median_marker_age_days` | Median age of all debt markers |
 | `oldest_marker_age_days` | Age of the oldest debt marker |
+| `suppressed_count` | Findings matched by a suppression |
 
 ## Output
 

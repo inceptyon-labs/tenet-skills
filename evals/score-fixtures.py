@@ -55,6 +55,11 @@ def mentions(finding, expected_file: str) -> bool:
     return norm(expected_file) in text.replace("\\", "/")
 
 
+def rule_ok(finding, exp) -> bool:
+    """`"match_rule": true` on a plant is for files that hold more than one: the rule_id must match too."""
+    return not exp.get("match_rule") or finding.get("rule_id") == exp["rule"]
+
+
 def sev(finding) -> int:
     return SEV_ORDER.get(str(finding.get("severity", "info")).lower(), 0)
 
@@ -81,7 +86,8 @@ def main() -> int:
         need = SEV_ORDER[exp["min_severity"]]
         hit = next(
             (fd for fd in all_findings
-             if (file_matches(fd.get("file", ""), exp["file"]) or mentions(fd, exp["file"])) and sev(fd) >= need),
+             if (file_matches(fd.get("file", ""), exp["file"]) or mentions(fd, exp["file"]))
+             and sev(fd) >= need and rule_ok(fd, exp)),
             None,
         )
         cls = exp["class"]

@@ -14,7 +14,7 @@ allowed-tools: Bash Read Grep Glob Write
 ## Purpose
 
 This skill evaluates the security posture of the codebase by combining deterministic
-toolchain signals (semgrep, tflint) with **flow-aware analysis**: it builds a complete
+toolchain signals (semgrep) with **flow-aware analysis**: it builds a complete
 inventory of the application's entry points, traces whether untrusted input reaches dangerous
 sinks, and refutes each candidate before emitting it. Grep finds pattern-shaped bugs; the
 highest-impact real-world vulnerabilities (missing ownership checks, tenant leaks, broken
@@ -39,17 +39,19 @@ pass into a real audit, and they are also what keep it from inventing findings t
   Check candidates against these to kill false positives.
 - **`shared/suppressions.md`** — honor `tenet-ignore` comments and `[suppressions]` config
   (Step 17).
+- **`shared/ownership.md`** — which dimension reports which defect. Hardcoded credentials belong to
+  `tenet-secrets`, deploy configuration (Terraform, Kubernetes, Compose, Wrangler) to
+  `tenet-infra-cloud`, and vulnerable packages to `tenet-dependencies`. Do not report them here.
 
 ## Language Support Matrix
 
 ```yaml
 support:
-  native: [typescript, javascript, python]
-  tree_sitter: [go, rust, java, ruby, swift, kotlin]
-  heuristic: [dart, terraform, php, csharp, cpp, c, shell]
+  native: [typescript, javascript, python, swift, rust, dart]
+  heuristic: [go, java, ruby, kotlin, php, csharp, cpp, c, shell]
   config-only: [yaml, json, dockerfile]
-  skip: [markdown, css]
-platform_playbooks: [tauri, electron, flutter, ios-swift, macos-app, llm-app]
+  skip: [terraform, css]
+platform_playbooks: [tauri, electron, flutter, ios-swift, macos-app, llm-app, mcp-server]
 ```
 
 ## Toolchain Inputs
@@ -57,15 +59,11 @@ platform_playbooks: [tauri, electron, flutter, ios-swift, macos-app, llm-app]
 | File | Required | Notes |
 |---|---|---|
 | `.healthcheck/toolchain/semgrep.json` | No (degrade gracefully) | Primary signal for injection, auth, crypto findings |
-| `.healthcheck/toolchain/tflint.json` | No (only if terraform present) | IaC security misconfigurations |
-| `.healthcheck/toolchain/language-census.json` | Yes | Determines which language-specific scans and playbooks to run |
+| `.healthcheck/toolchain/language-census.json` | No (count file extensions instead) | Determines which language-specific scans and playbooks to run |
 
 If `semgrep.json` is missing, log a warning and proceed with grep + read analysis only. Set
 `confidence: "heuristic"` on findings produced without semgrep backing (unless you fully
 traced the flow by reading code, in which case `native` is honest).
-
-If `tflint.json` is missing and terraform files exist, note that terraform checks are limited
-to heuristic patterns.
 
 ## Procedure
 
@@ -75,11 +73,8 @@ to heuristic patterns.
 SEMGREP=".healthcheck/toolchain/semgrep.json"
 [ -f "$SEMGREP" ] && SEMGREP_FINDINGS=$(jq '.findings' "$SEMGREP") || { echo "WARN: semgrep.json not found — heuristic-only"; SEMGREP_FINDINGS="[]"; }
 
-TFLINT=".healthcheck/toolchain/tflint.json"
-[ -f "$TFLINT" ] && TFLINT_FINDINGS=$(jq '.findings' "$TFLINT") || TFLINT_FINDINGS="[]"
-
 CENSUS=".healthcheck/toolchain/language-census.json"
-[ -f "$CENSUS" ] || { echo "ERROR: language-census.json missing — cannot scope scan"; exit 1; }
+[ -f "$CENSUS" ] || git ls-files | sed -n 's/.*\.\([A-Za-z0-9]*\)$/\1/p' | sort | uniq -c | sort -rn | head -20   # skill run on its own: list the languages here
 
 mkdir -p .healthcheck/tmp
 ```
@@ -90,10 +85,12 @@ candidate finding to the worklog as you go.
 
 ### Step 2: Ingest Semgrep Findings
 
-For each semgrep finding with `category: "security"`:
-1. Map severity: `error` → `critical`, `warning` → `major`, `info` → `minor`.
-2. Map `rule_id` to a Tenet finding type (see Rubric).
-3. Set `confidence: "deterministic"` and generate a `fix_prompt`.
+Each semgrep finding with `category: "security"` is a **candidate**. Append it to the worklog and:
+1. Map `rule_id` to a rule in the rubric.
+2. Take the severity from the rubric, based on the impact you confirm in Step 16. Semgrep's own
+   severity (`error`/`warning`/`info` in older rules, `critical` to `low` in newer ones) only tells you
+   which candidates to read first.
+3. Set `confidence: "deterministic"` once it survives Step 16.
 
 ### Step 3: Build the Entry-Point Inventory
 
@@ -102,7 +99,7 @@ to enumerate every HTTP route, server action, resolver, queue/event consumer, cr
 webhook receiver, using the recipe for the detected framework (Express, Hono, tRPC, Next.js,
 SvelteKit, FastAPI, Flask, Django, Go, etc.).
 
-Write the complete table to `.healthcheck/tmp/entry-points.md` with a row per entry point and
+Write the complete table to `.healthcheck/tmp/security-entry-points.md` with a row per entry point and
 columns: `method | path | file:line | auth? | role/authz? | ownership/tenant scope? | input validation? | mutates data?`.
 
 Fill in **every cell** by reading each handler. This table drives Steps 5, 6, and 8. Emit a
@@ -115,32 +112,33 @@ Run these under `git grep` hygiene; verify each match against `shared/security-c
 before treating it as a finding.
 
 ```bash
-# SQL — string concat / interpolation in query context
-git grep -nP "(query|execute|raw)\s*\(\s*[\`'\"].*(\+|\$\{)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py'
-git grep -nP "f[\"'].*(SELECT|INSERT|UPDATE|DELETE).*\{" -- '*.py'
-git grep -nP "format!.*(SELECT|INSERT|UPDATE|DELETE)" -- '*.rs'
+# SQL: concat or interpolation in query context (sql.raw is the Drizzle form)
+git grep -nPi "(query|execute|raw|unsafe|prepare)\s*\(\s*([\`'\"].*(\+|\\$\{)|f[\"'])" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' '*.py'
+git grep -nPi "(?<!sql)[\`'\"]\s*(SELECT|INSERT|UPDATE|DELETE)\s.*(\\$\{|['\"]\s*\+)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'   # SQL text on its own line, below the call
+git grep -nPi "f[\"'].*(SELECT|INSERT|UPDATE|DELETE)\s.*\{" -- '*.py'
+git grep -nPi "format!.*(SELECT|INSERT|UPDATE|DELETE)\s" -- '*.rs'
 # Command / eval
-git grep -nP "(child_process|exec|execSync|spawn|os\.system|os\.popen|subprocess|Runtime\.exec)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py' '*.java'
-git grep -nP "\beval\s*\(|new Function\s*\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py'
+git grep -nP "(child_process|\bexec(File)?(Sync)?\(|\bspawn(Sync)?\(|os\.system|os\.popen|subprocess|Runtime\.exec|Command::new)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.py' '*.java' '*.rs'
+git grep -nP "\beval\s*\(|new Function\s*\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' '*.py'
 # XSS
-git grep -nP "dangerouslySetInnerHTML|v-html|innerHTML\s*=|insertAdjacentHTML" -- '*.tsx' '*.jsx' '*.vue' '*.ts' '*.js'
-git grep -nP "\|safe|\|raw|mark_safe|SafeString" -- '*.py' '*.html'
+git grep -nP "dangerouslySetInnerHTML|v-html|innerHTML\s*=|insertAdjacentHTML|\{@html\b|\bc\.html\(|\braw\(" -- '*.tsx' '*.jsx' '*.vue' '*.svelte' '*.ts' '*.js' '*.mjs' '*.html'
+git grep -nP "\|\s*(safe|raw)\b|mark_safe|SafeString" -- '*.py' '*.html'
 # NoSQL / object injection (Mongo, etc.)
-git grep -nP "\.(find|findOne|update|delete)(One|Many)?\s*\(\s*(req\.(body|query|params))" -- '*.ts' '*.tsx' '*.js' '*.jsx'
-git grep -nP "\$where|\$regex" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+git grep -nP "\.(find|update|delete)(One|Many)?\s*\(\s*(await\s+)?(c\.)?req\.(body|query|params|json)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs'
+git grep -nF -e '$where' -e '$regex' -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs'
 ```
 
-Classes: **SQL injection** (concat/interpolation, f-strings, `.raw()` — but NOT parameterized
+Classes: **SQL injection** (concat/interpolation, f-strings, `.raw()`; NOT parameterized
 queries or the `sql`...`` tagged template, per calibration), **command injection** (shell
-strings, `shell=True`, `eval`/`new Function` on non-literal input — but NOT `execFile`/array
+strings, `shell=True`, `eval`/`new Function` on non-literal input; NOT `execFile`/array
 form), **XSS** (raw HTML from user input without a sanitizer), **NoSQL/object injection**
-(passing `req.body`/`req.query` objects straight into a query filter → operator injection).
+(passing `req.body`/`req.query` objects straight into a query filter, which allows operator injection).
 
 ### Step 5: Broken Access Control
 
 Drive this from the entry-point table (Step 3). For **every** authenticated route:
 
-- **Missing authentication** — a mutating route with no auth gate that isn't public-by-design
+- **Missing authentication** — a route that changes data or returns non-public data, with no auth gate that isn't public-by-design
   → `major` (`critical` for admin/privileged).
 - **Missing authorization (BOLA/BFLA)** — a privileged/admin action with no role or permission
   check → `critical`.
@@ -152,44 +150,57 @@ Drive this from the entry-point table (Step 3). For **every** authenticated rout
   `tenant_id`/`org_id`/`league_id`/`account_id` column on domain tables in the schema, Drizzle
   models, or Prisma schema). If so, any query on a tenanted table missing the tenant predicate
   is a cross-tenant data leak → `critical`. See `SEC-AUTHZ-TENANT`.
-- **Mass assignment** — a create/update that spreads the whole request body into a model,
-  allowing a client to set fields it shouldn't (`role`, `isAdmin`, `ownerId`):
+- **Mass assignment** — a create/update that passes the whole request body to a model,
+  allowing a client to set fields it shouldn't (`role`, `isAdmin`, `ownerId`). The body often
+  goes through a variable first (`const body = await c.req.json()`), so list the write calls that
+  take an unfiltered object and check where it came from:
   ```bash
-  git grep -nP "\.(create|update|save|insert)\s*\(\s*(\{?\s*\.\.\.)?req\.body" -- '*.ts' '*.tsx' '*.js' '*.jsx'
-  git grep -nP "(create|update)\([^)]*\*\*(request|req)\.(json|data|POST)" -- '*.py'
+  git grep -nP "\.(create|update|save|insert|values|set|upsert)\s*\(\s*(\{\s*(data\s*:\s*)?)?(\.\.\.)?\(?\s*(await\s+)?((c\.)?req\.(body|json|parseBody|valid)|request\.json|body|input|payload|data)\b" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs'
+  git grep -nP "\.(create|update|updateOne|updateMany|findOneAndUpdate|save|insert|set|upsert|assign)\s*\(.*\{\s*\.\.\.\s*\(?\s*(await\s+)?((c\.)?req\.(body|json|parseBody|valid)|request\.json|body|input|payload|data)\b" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs'   # body spread into a later argument
+  git grep -nP "(create|update|\b[A-Z]\w+)\([^)]*\*\*\s*(request|req|payload|data|body)\b" -- '*.py'
   ```
+  A body parsed by a schema that lists only the fields a client may set is safe: zod drops unknown keys
+  unless the schema uses `.passthrough()`/`.loose()`.
   → `major` (`critical` if a privilege field is assignable).
 
 ### Step 6: Input Validation & Path Traversal
 
 For each entry point with `input validation? = no` in the table:
 - Reads `req.body`/`query`/`params` (or framework equivalent) with no schema (zod, joi, yup,
-  pydantic, class-validator) and no manual checks → **missing validation** (`major`).
+  pydantic, class-validator) and no manual checks, **and** you can name the wrong result a bad value
+  causes → **missing validation** (`major`). An id passed to a parameterized query is not one.
 - File-upload endpoint with no type/size limit (`multer`/`formidable`/`busboy` without
   `fileFilter`/`limits`) → `major`.
 
-**Path traversal** — user input used to build a filesystem path or key:
+**Path traversal** — user input used to build a filesystem path or key. List every file operation
+whose path is not a plain literal, then trace the path argument back to its source:
 ```bash
-git grep -nP "(readFile|writeFile|createReadStream|sendFile|path\.join|open|fs\.)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py' | git grep -nP "req\.(params|query|body)"
+git grep -nP "\b(readFile|writeFile|appendFile|createReadStream|createWriteStream|sendFile|download|unlink|rm|readdir)(Sync)?\s*\(\s*(?!['\"][^'\"]*['\"]\s*[,)])" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' ':!*.test.*' ':!*.spec.*'
+git grep -nP "\b(open|send_file|FileResponse|Path)\s*\(\s*(?!r?['\"][^'\"]*['\"]\s*[,)])" -- '*.py' ':!*test*'
 ```
-Flag `path.join(base, req.params.file)` / `open(user_path)` without a `path.resolve` +
+Flag `path.join(base, <request value>)` / `open(user_path)` without a `path.resolve` +
 prefix/allowlist check or `..`/absolute-path rejection → `critical`. (`SEC-VAL-003`)
 
 ### Step 7: Authentication Mechanics
 
 ```bash
-git grep -nP "algorithms?\s*:\s*\[?\s*['\"]?none|verify\s*:\s*false|verify=False" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py'   # JWT alg none / verify off
+git grep -nPi "algorithms?\s*[:=]\s*\[?\s*['\"]?none|verify(_signature)?['\"]?\s*[:=]\s*false" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.py'   # JWT alg none / verify off
 git grep -nP "httpOnly\s*:\s*false|secure\s*:\s*false|sameSite\s*:\s*['\"]?none" -- '*.ts' '*.tsx' '*.js' '*.jsx'          # weak session cookie
 git grep -nP "createHash\(['\"](md5|sha1)|hashlib\.(md5|sha1)|MessageDigest\.getInstance\(['\"](MD5|SHA-1)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py' '*.java'  # weak password hash
 git grep -nP "bcrypt.*(genSalt|hash)\(\s*[0-9]\b" -- '*.ts' '*.tsx' '*.js' '*.jsx'   # bcrypt cost < 10
 ```
 Also flag: no rate limiting on `/login`, `/register`, `/reset` (no limiter middleware on auth
-routes) → `major`. **Timing-unsafe secret comparison** — a token/HMAC/signature compared with
-`===`/`==`/`.equals()` instead of `crypto.timingSafeEqual`/`hmac.compare_digest` → `major`
-(`SEC-AUTH-007`):
+routes) → `major`. **JWT `none`** — `critical` when an unsigned token is accepted: verification switched off, or
+`none` allowed while the key can be empty. Node's `jsonwebtoken` rejects an unsigned token when it is given
+a key, so `none` next to a key that is always set is `major`. **Timing-unsafe secret comparison** — a token/HMAC/signature compared with an
+ordinary operator (`===`, `!==`, `==`, `!=`, `.equals()`) instead of a constant-time function →
+`major` (`SEC-AUTH-007`). Constant-time functions: `crypto.timingSafeEqual` (Node),
+`crypto.subtle.timingSafeEqual` (Workers), `hmac.compare_digest` (Python).
 ```bash
-git grep -nP "(token|secret|signature|hmac|digest|hash)\s*={2,3}\s*" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+git grep -nPi "\w*(token|secret|signature|hmac|digest|api_?key|\bsig)\w*(['\"]?\])?\)?\s*[!=]={1,2}+\s*+(?!null\b|undefined\b|None\b|true\b|false\b|['\"\d])|[!=]==?\s*[\w.\[\]'\"]*(token|secret|signature|hmac|digest|api_?key)\w*\s*[);&|{]" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.py' ':!*.test.*' ':!*.spec.*'
 ```
+Comparing a secret with `null`, a type name or another public value is not a finding, nor is a
+comparison that runs only in the browser.
 
 ### Step 8: CSRF
 
@@ -200,9 +211,10 @@ Token-in-header APIs (Authorization: Bearer) are generally exempt. → `major` /
 ### Step 9: SSRF & Open Redirect
 
 ```bash
-git grep -nP "(fetch|axios|got|request|urllib|http\.(get|request)|HttpClient|requests\.(get|post))\s*\(.*req\.(query|params|body)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py'
-git grep -nP "(redirect|Location)\s*\(?.*req\.(query|params|body)" -- '*.ts' '*.tsx' '*.js' '*.jsx'
-git grep -nP "redirect\(.*request\.(GET|POST|args)" -- '*.py'
+# Outbound requests whose URL is not a literal. Trace each URL back to its source.
+git grep -nP "\b(fetch|axios(\.\w+)?|got|ky(\.\w+)?|request|urlopen|requests\.\w+|httpx\.\w+|http\.(get|request))\s*\(\s*(?!['\"\`]https?://[^'\"\`\$]*['\"\`]|['\"\`]/)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.py' ':!*.test.*' ':!*.spec.*'
+git grep -nP "(redirect|Location)['\"]?\s*[(,:]?.*\breq\.(query|params|param|body|json)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs'
+git grep -nP "redirect\(.*(searchParams|request\.(GET|POST|args|query_params))" -- '*.ts' '*.tsx' '*.js' '*.svelte' '*.py'
 ```
 SSRF: user-controlled URL fetched server-side without an allowlist → `major` (`critical` if it
 can reach cloud metadata `169.254.169.254` or internal services). Open redirect: redirect
@@ -213,11 +225,12 @@ target from user input without allowlist → `major`.
 ```bash
 git grep -nP "ECB|AES/ECB|mode=ECB|\bDES\b|DESede|3DES" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py' '*.java' '*.go'
 git grep -nP "iv\s*[:=]\s*(['\"][0-9a-fA-F]{16,}|Buffer\.from\()" -- '*.ts' '*.tsx' '*.js' '*.jsx'   # hardcoded IV
-git grep -nP "Math\.random|random\.random\(\)|\brand\(\)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py'      # weak PRNG
+git grep -nP "Math\.random\(|\brandom\.(choice|choices|randint|random|sample|getrandbits)\(|math/rand|\bmt_rand\(|\brand\(\)|new Random\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' '*.py' '*.go' '*.php' '*.rb' '*.java' '*.kt' '*.dart'   # weak PRNG
 ```
 ECB mode → `major`; DES/3DES → `major`; hardcoded IV → `major`; `Math.random()`/`random.random()`
 for a **security** value (token/id/nonce) → `major` (skip for jitter/shuffle — see
-calibration). MD5/SHA1 for passwords/tokens → `critical`; for checksums/cache keys → `info`.
+calibration). MD5/SHA1 for passwords/tokens → `critical` (`SEC-AUTH-005`); for checksums/cache keys → not a
+finding.
 
 ### Step 11: Unsafe Deserialization, ReDoS, Zip-Slip, Prototype Pollution
 
@@ -225,10 +238,12 @@ calibration). MD5/SHA1 for passwords/tokens → `critical`; for checksums/cache 
 git grep -nP "pickle\.loads?|yaml\.load\(|yaml\.unsafe_load|Marshal\.load|unserialize\(|ObjectInputStream" -- '*.py' '*.rb' '*.php' '*.java'
 git grep -nP "(new RegExp\(|re\.compile\().*(req\.|request\.|input)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py'   # user-supplied regex → ReDoS
 git grep -nP "(entry\.(path|name)|zipEntry|extractall|tarfile)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py'         # archive extraction → zip-slip
-git grep -nP "(merge|extend|defaultsDeep|set)\s*\(.*(req\.body|JSON\.parse)" -- '*.ts' '*.tsx' '*.js' '*.jsx'   # prototype pollution
+git grep -nPi "\b\w*(deep_?merge|merge|extend|defaultsDeep)\w*\s*\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs'   # prototype pollution: read the merge function, then trace what its callers pass
 ```
 - **Unsafe deserialization** — pickle/`yaml.load`/`Marshal.load`/PHP `unserialize`/Java
-  `ObjectInputStream` on untrusted data → `major` (RCE class).
+  `ObjectInputStream` on data from outside → `major` (RCE class). A file that ships with the project or
+  that only its operator writes is not untrusted. `yaml.load` is safe with `SafeLoader`; `Loader` and
+  `UnsafeLoader` run code. With no `Loader` argument it was unsafe before PyYAML 5.1 and is an error since 6.0.
 - **ReDoS** — a regex built from user input, or a known catastrophic-backtracking pattern on
   user input → `minor`/`major` depending on the endpoint.
 - **Zip-slip / tar traversal** — extracting archive entries to a path without validating the
@@ -239,37 +254,53 @@ git grep -nP "(merge|extend|defaultsDeep|set)\s*\(.*(req\.body|JSON\.parse)" -- 
 ### Step 12: Insecure Defaults, CORS, Headers, Webhooks
 
 ```bash
-git grep -nP "cors\(\s*\{?\s*origin\s*:\s*['\"]?\*|Access-Control-Allow-Origin.*\*" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py'
-git grep -nP "origin\s*:\s*(req\.headers\.origin|true)" -- '*.ts' '*.tsx' '*.js' '*.jsx'   # origin reflection
+git grep -nP "cors\(\s*\)|origin\s*:\s*['\"]\*|Access-Control-Allow-Origin.*\*|allow_origins\s*=\s*\[\s*['\"]\*" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.py'
+git grep -nP "origin\s*:\s*(req\.headers\.origin|true\b|\(?\s*(\w+)\s*(,\s*\w+\s*)?\)?\s*=>\s*\2\s*[,}\n])|Access-Control-Allow-Origin['\"]\s*,\s*(req|c\.req|origin)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs'   # origin reflection
 git grep -nP "DEBUG\s*=\s*True|debug\s*:\s*true" -- '*.py' '*.ts' '*.tsx' '*.js' '*.jsx' '*.json'
-git grep -nP "(password|passwd|secret)\s*[:=]\s*['\"]?(admin|password|123456|default|changeme)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py' '*.yaml' '*.json'
+git grep -nPi "(password|passwd|secret)\s*[:=]\s*['\"]?(admin|password|123456|default|changeme)\b" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.py' '*.yaml' '*.yml' '*.toml' '*.json' '*.sql'
 ```
-Flag: CORS `origin:'*'` with `credentials:true` → `critical`; CORS wildcard/origin-reflection
-otherwise → `major`; debug mode in prod config → `major`; default creds → `critical`;
+Flag: any origin reflected or accepted **with** `credentials: true` → `critical` (another site can read
+responses as the logged-in user); reflection without credentials, or a wildcard on an API that returns
+non-public data → `major`. `cors()` with no options means `*` in both Express and Hono. A literal `*` together with
+`credentials: true` is rejected by browsers, so it exposes no session; report it as `major` because
+the config does not do what it says and is usually "fixed" by reflecting the origin.
+Then: debug mode in prod config → `major`; default creds → `critical`;
 permissive CSP (`unsafe-inline`/`unsafe-eval`/`*`) → `minor`; missing security headers
 (no helmet/HSTS/X-Frame-Options) → `minor`; HTTP in prod URLs → `minor`. **Webhook receiver
 that trusts the payload without verifying the provider signature** (Stripe/GitHub/etc.) →
-`major` (`SEC-WEBHOOK`).
+`major` (`SEC-AUTH-008`).
 
-### Step 13: IaC Security (Terraform)
+### Step 13: Backend Rules That Act as Access Control
 
-If terraform files are present:
+When the client talks to the database directly, the rules file is the only authorization layer, and the
+route table in Step 3 does not show it. Skip this step if both searches are empty.
+
 ```bash
-git grep -nP 'effect\s*=\s*"Allow".*actions\s*=\s*\["\*"\]|"Action":\s*"\*"' -- '*.tf'
-git grep -nP 'acl\s*=\s*"public-read|block_public_acls\s*=\s*false' -- '*.tf'
-git grep -nP 'encrypted\s*=\s*false|storage_encrypted\s*=\s*false' -- '*.tf'
-git grep -nP 'cidr_blocks\s*=\s*\["0\.0\.0\.0/0"\]' -- '*.tf'
+git ls-files -- '*firestore.rules' '*storage.rules' '*database.rules.json' '*supabase/migrations/*'
+git grep -nPi "allow\s+[\w,\s]+:\s*if\s+(true|request\.auth\s*!=\s*null)\s*;|\"\.(read|write)\"\s*:\s*(true|\"(true|auth\s*!=\s*null)\")|request\.time\s*<" -- '*.rules' '*.rules.json'
+git grep -nPi "create\s+table|(enable|disable|force)\s+row\s+level\s+security|create\s+policy|using\s*\(\s*true\s*\)|with\s+check\s*\(\s*true\s*\)" -- '*supabase/*.sql'
 ```
-Combine with tflint findings. Wildcard IAM → `critical`; public bucket → `critical`; SG open to
-0.0.0.0/0 on a sensitive port → `critical`; unencrypted storage → `major`.
+
+- **Open to everyone** — `if true`, `".write": true`, or the date-based test rule (`request.time <`) on
+  a path with user data → `critical`. (`SEC-RULES-001`)
+- **Any signed-in user** — `request.auth != null` as the only condition on per-user or per-tenant
+  documents → `critical`, the same defect as IDOR. The rule must compare `request.auth.uid` with the
+  path or an owner field. (`SEC-RULES-002`)
+- **Writes not constrained** — an owner may write the document, but no check on `request.resource.data`
+  stops them from setting `role`, `isAdmin`, `balance` or the owner field → `major` (`critical` for a
+  privilege field). (`SEC-RULES-003`)
+- **Supabase table without RLS** — a table in an exposed schema with no `ENABLE ROW LEVEL SECURITY`, or a
+  policy `USING (true)` for writes or private data → `critical`. (`SEC-RULES-004`)
+
+Data that is meant to be public may be readable by everyone; confirm what the collection holds first.
 
 ### Step 14: Unsafe Install & Lifecycle Scripts
 
 ```bash
-git grep -nP "(curl|wget)\s+[^|]*\|\s*(sudo\s+)?(ba)?sh\b" -- '*.md' '*.mdx' '*.rst'
-git grep -nP "\"(pre|post)?install\"\s*:\s*\"[^\"]*(curl|wget|node -e|sh |bash |sudo )" -- 'package.json'
-git grep -nP "\bsudo\b|chmod\s+\+x|chown\s+root" -- 'install.sh' 'setup.sh'
-git grep -nP "os\.system|subprocess[^)]*shell\s*=\s*True|sudo" -- 'setup.py' 'install.py'
+git grep -nP "(curl|wget)\s+[^|]*\|\s*(sudo\s+)?(ba)?sh\b" -- '*.md' '*.mdx' '*.rst' '*.sh'
+git grep -nP "\"(pre|post)?install\"\s*:\s*\"[^\"]*(curl|wget|node -e|sh |bash |sudo )" -- '*package.json'
+git grep -nP "\bsudo\b|chmod\s+\+x|chown\s+root" -- '*install*.sh' '*setup*.sh'
+git grep -nP "os\.system|subprocess[^)]*shell\s*=\s*True|sudo" -- '*setup.py' '*install.py'
 ```
 Pipe-to-shell installers → `major`; lifecycle hooks running arbitrary/remote commands →
 `major`; install scripts requiring elevated privileges → `minor` (escalate to `major` with a
@@ -281,14 +312,21 @@ download-then-inspect flows.
 Run the playbook(s) matching the stack detected in the census. Each targets risks that the
 generic web checks miss — without these, a Tauri/Flutter/Swift repo scores falsely high.
 
-**Tauri (Rust + web):**
+**Tauri (Rust + web).** Tauri 2 grants permissions in capability files; Tauri 1 used an `allowlist` in
+`tauri.conf.json`. Check which version `Cargo.toml` uses, then read every capability file in full:
 ```bash
-git grep -nP "\"(shell|fs|http|all)\"\s*:\s*(true|\{)|\"scope\"|dangerousRemoteDomainIpcAccess|withGlobalTauri" -- 'tauri.conf.json' 'src-tauri/**/*.json'
-git grep -nP "#\[tauri::command\]|invoke_handler" -- 'src-tauri/**/*.rs'
+git ls-files -- '*src-tauri/capabilities/*' '*src-tauri/permissions/*' '*tauri.conf.json' '*tauri.*.conf.json'
+git grep -nP "\"(shell|fs|http|opener|process|updater):[\w-]+\"|\"(path|url|cmd)\"\s*:\s*\"[^\"]*\*|\"urls\"\s*:|\"windows\"\s*:\s*\[\s*\"\*\"" -- '*src-tauri/capabilities/*'
+git grep -nP "\"csp\"\s*:\s*null|dangerous\w+|withGlobalTauri|\"assetProtocol\"|\"pubkey\"|\"endpoints\"|\"allowlist\"|\"all\"\s*:\s*true" -- '*tauri.conf.json' '*tauri.*.conf.json'
+git grep -nP "#\[(tauri::)?command\b|generate_handler!|invoke_handler" -- '*src-tauri/*.rs'
 ```
-Flag: overly broad `allowlist`/capability scopes (`shell: { all: true }`, `fs` scope `**`),
-`dangerousRemoteDomainIpcAccess`, missing updater `pubkey`, `#[tauri::command]`s that take a
-path/command and act on it without validation → `major`.
+Flag → `major`: `shell:allow-execute`/`shell:allow-spawn` without a scope that fixes the program and
+arguments; an `fs` scope of `**`, `$HOME/**` or `/**`; an `http` scope of any host; `"csp": null`; an updater
+with no `pubkey`; a `#[tauri::command]` that takes a path, URL or command and acts on it without
+validation. → `critical`: a capability with `remote.urls` that also grants `shell` or `fs` access, or
+grants any of these to a wildcard host, because a web page then drives the machine. For Tauri 1:
+`"all": true`, `fs` scope `**`, `dangerousRemoteDomainIpcAccess`. Commands defined by the app are
+callable from every window unless `build.rs` lists them in `AppManifest::commands`, so review each one as an entry point.
 
 **Electron:**
 ```bash
@@ -301,22 +339,20 @@ input → `major`; loading remote content into a privileged window → `major`.
 
 **Flutter / Dart:**
 ```bash
-git grep -nP "SharedPreferences|http://|NSAllowsArbitraryLoads|badCertificateCallback|allowBadCertificates" -- '*.dart'
-git grep -nP "(apiKey|secret|token|password)\s*=\s*['\"][^'\"]{12,}" -- '*.dart'
+git grep -nP "SharedPreferences|http://|badCertificateCallback|onBadCertificate|allowBadCertificates" -- '*.dart'
+git grep -nP "usesCleartextTraffic|cleartextTrafficPermitted|NSAllowsArbitraryLoads" -- '*AndroidManifest.xml' '*network_security_config.xml' '*.plist'
 ```
-Flag: secrets/tokens in source or `shared_preferences` (use `flutter_secure_storage`) →
-`major`/`critical`; cleartext `http://` to app APIs → `major`; disabled TLS validation
+Flag: session tokens in `shared_preferences` (use `flutter_secure_storage`) → `major`; cleartext `http://` to app APIs → `major`; disabled TLS validation
 (`badCertificateCallback => true`) → `critical`; no certificate pinning on sensitive APIs →
 `minor`.
 
 **iOS / Swift:**
 ```bash
-git grep -nP "NSAllowsArbitraryLoads|NSExceptionAllowsInsecureHTTPLoads" -- '*.plist' 'Info.plist'
-git grep -nP "UserDefaults.*(token|password|secret|key)|kSecAttrAccessible" -- '*.swift'
-git grep -nP "(apiKey|secret|token)\s*=\s*\"[^\"]{12,}\"" -- '*.swift'
+git grep -nP "NSAllowsArbitraryLoads|NSExceptionAllowsInsecureHTTPLoads" -- '*.plist'
+git grep -nPi "(UserDefaults|@AppStorage).*(token|password|secret|api_?key|credential)|kSecAttrAccessible" -- '*.swift'
 ```
 Flag: ATS disabled (`NSAllowsArbitraryLoads = true`) → `major`; secrets/tokens in
-`UserDefaults` instead of Keychain → `major`; hardcoded secrets → `critical`; overly permissive
+`UserDefaults`/`@AppStorage` instead of Keychain → `major`; overly permissive
 Keychain accessibility (`kSecAttrAccessibleAlways`) → `minor`; CloudKit public-DB write scopes
 on user data → `major`.
 
@@ -353,7 +389,7 @@ not a security finding. See `shared/security-calibration.md` § macOS.
 2. **Filesystem operations in a privileged context** (`SEC-MACOS-002`). Applies to code in the
    helper/daemon target or in any process running as root:
    ```bash
-   git grep -nP "removeItem|moveItem|copyItem|replaceItem|trashItem|createSymbolicLink|setAttributes|\b(l|f)?chown\(|\b(l|f)?chmod\(|\bunlink\(|\brename\(" -- '*Helper*/*.swift' '*Daemon*/*.swift'
+   git grep -nP "removeItem|moveItem|copyItem|replaceItem|trashItem|createSymbolicLink|setAttributes|\b(l|f)?chown\(|\b(l|f)?chmod\(|\bunlink\(|\brename\(" -- '*Helper*/*.swift' '*Daemon*/*.swift' '*Helper*.swift' '*Daemon*.swift'
    git grep -nP "resolvingSymlinksInPath|standardizedFileURL|st_nlink|O_NOFOLLOW|openat|unlinkat|renameatx_np|fstatat|AT_SYMLINK_NOFOLLOW" -- '*.swift'
    ```
    Root acting **by path** on anything under a directory a less-privileged user can write
@@ -386,8 +422,8 @@ not a security finding. See `shared/security-calibration.md` § macOS.
    when any endpoint mutates state, deletes or runs things; `minor` for read-only. State-changing
    endpoints that accept simple cross-origin requests (form/`text/plain` POST, GET with side
    effects) with no `Origin` check, or with `Access-Control-Allow-Origin: *` → `major`. A loopback
-   server with `Host`/`Origin` validation but no bearer token → `info`; any native process running
-   as the user already has the user's privileges.
+   server that checks `Host`, and `Origin` on state-changing endpoints, is not a finding for having no
+   bearer token: any native process running as the user already has the user's privileges.
 
 4. **Custom URL schemes and Apple Events** (`SEC-MACOS-004`):
    ```bash
@@ -415,7 +451,7 @@ not a security finding. See `shared/security-calibration.md` § macOS.
 6. **Hardened runtime and injection entitlements** (`SEC-MACOS-006`):
    ```bash
    git grep -nP "disable-library-validation|allow-dyld-environment-variables|allow-unsigned-executable-memory|get-task-allow|com\.apple\.security\.app-sandbox" -- '*.entitlements' '*.plist'
-   git grep -nP "ENABLE_HARDENED_RUNTIME|--options[= ]runtime|codesign " -- '*.pbxproj' '*.xcconfig' '*.sh' 'Makefile' '*.yml'
+   git grep -nP "ENABLE_HARDENED_RUNTIME|--options[= ]runtime|codesign " -- '*.pbxproj' '*.xcconfig' '*.sh' '*Makefile' '*.yml' '*.yaml'
    ```
    Code injected into an app inherits its TCC grants (Full Disk Access, Accessibility, Automation)
    and satisfies any helper's code-signing requirement for that app. Flag in a release build:
@@ -435,13 +471,21 @@ not a security finding. See `shared/security-calibration.md` § macOS.
    strings via `/bin/sh -c` with interpolation are Step 4 command injection. A user-context app
    running user-installed tools with argv arrays crosses no boundary: not a finding.
 
-**LLM apps (agent/MCP/tool-use surface — check when the census shows `@anthropic-ai`,
-`openai`, `langchain`, tool/function definitions):**
-- Prompt/tool-injection: untrusted content (web page, email, file, DB row) concatenated into a
-  prompt that then drives **tool execution or code exec** without a gate → `major`/`critical`.
-- Unmetered spend: model calls in a user-triggered loop with no cap/budget/rate limit →
-  `minor` (Jason caps LLM spend deliberately — surface, don't over-flag).
-- Secrets in prompts/logs: API keys or PII interpolated into prompts or logged → `major`.
+**LLM apps and MCP servers:**
+```bash
+git grep -lP "@anthropic-ai/|['\"]openai['\"]|@ai-sdk/|langchain|@modelcontextprotocol/|from (anthropic|openai|mcp)\b|import MCP\b" -- '*.ts' '*.tsx' '*.js' '*.mjs' '*.py' '*.swift' '*package.json'
+git grep -nP "(server|mcp)\.(tool|registerTool|resource|registerResource)\(|setRequestHandler\(|@(mcp|server)\.tool|StreamableHTTP|SSEServerTransport" -- '*.ts' '*.js' '*.mjs' '*.py' '*.swift'
+```
+- **Prompt/tool injection** — untrusted content (web page, email, file, DB row) concatenated into a
+  prompt that then drives **tool execution or code exec** without a gate → `major`, `critical` when the
+  tool can run code, delete, pay or send data out. (`SEC-LLM-001`)
+- **Unmetered spend** — model calls in a user-triggered loop with no cap, budget or rate limit →
+  `minor`. Some projects cap spend at the provider key; say so instead of flagging when you see that. (`SEC-LLM-002`)
+- **MCP server** — every tool handler is an entry point: add it to the Step 3 table and apply Steps 4 to 9 to
+  its arguments, which a model may have copied from untrusted text. An HTTP transport that does not
+  validate the `Origin` header, or has no authentication and is reachable from other machines → `major`,
+  `critical` when a tool writes, deletes or runs commands. A stdio server runs as the user who started
+  it and needs neither. (`SEC-LLM-003`)
 
 ### Step 16: Verification Pass (MANDATORY)
 
@@ -455,8 +499,9 @@ is the goal.
 ### Step 17: Apply Suppressions
 
 Per `shared/suppressions.md`: for each surviving finding, check `tenet-ignore` comments at/above
-the line and `[suppressions]` in `.healthcheck.toml`. Matching findings are demoted to `info`
-with `Suppressed: <reason>` in the description and do not affect the score. Track
+the line and `[suppressions]` in `.healthcheck.toml`. Matching findings are demoted to `info`,
+get `suppressed: true`, `suppressed_reason` and `Suppressed: <reason>` in the description, and do not
+affect the score. Track
 `metrics.suppressed_count`.
 
 ### Step 18: Score Calculation
@@ -465,8 +510,9 @@ with `Suppressed: <reason>` in the description and do not affect the score. Trac
 score = 100 - (5 * critical_count + 2 * major_count + 0.5 * minor_count)
 score = max(0, min(100, int(score + 0.5)))
 ```
-Info findings (including suppressed) do NOT affect the score. Apply severity escalation
-triggers from `shared/severity.md` (critical path, systemic, whole-layer) during Steps 5–15.
+Info findings (including suppressed) do NOT affect the score. The rubric's severities already allow for
+auth, payment and data-mutation paths, so do not add the critical-path escalation from
+`shared/severity.md`. Its systemic escalation (same defect in 5+ files) still applies.
 
 ### Step 19: Write Report
 
@@ -475,28 +521,30 @@ Write to `.healthcheck/reports/security.json`:
 ```json
 {
   "key": "security",
-  "score": 75,
+  "score": 82,
   "weight": 1.5,
-  "skill_version": "1.1.0",
+  "skill_version": "1.2.0",
   "applicable": true,
-  "notes": "Audited 34 entry points and 47 TS files. Found 1 critical IDOR (orders route unscoped), 1 SQL injection, 3 major auth gaps, and 5 minor validation issues. Semgrep corroborated 4 findings. 2 findings suppressed by config.",
+  "notes": "Audited 34 entry points and 47 TS files. 2 critical (unscoped order lookup, SQL injection), 3 major auth gaps, 5 minor hardening gaps. Semgrep corroborated 4 findings. 2 findings suppressed by config.",
   "metrics": {
     "files_scanned": 47,
     "entry_points_audited": 34,
     "toolchain_signals": ["semgrep"],
     "suppressed_count": 2,
-    "confidence_breakdown": { "deterministic": 4, "native": 3, "heuristic": 2 },
-    "category_breakdown": { "injection": 1, "access_control": 2, "auth": 3, "crypto": 2, "validation": 5, "config": 1 }
+    "confidence_breakdown": { "deterministic": 4, "native": 6, "heuristic": 0 },
+    "category_breakdown": { "injection": 1, "access_control": 1, "auth": 3, "config": 5 }
   },
   "checks": [
     { "name": "Entry-point auth coverage", "status": "failed", "count": 3, "description": "3 of 34 routes missing auth" },
-    { "name": "Ownership/tenant scoping", "status": "failed", "count": 2, "description": "2 routes fetch records by id without owner scope" }
+    { "name": "Ownership/tenant scoping", "status": "failed", "count": 1, "description": "1 route fetches records by id without owner scope" }
   ],
   "findings": [ ... ]
 }
 ```
 
-Then delete `.healthcheck/tmp/security-*.md` and `.healthcheck/tmp/entry-points.md` scratch files.
+Every finding carries the `rule_id` from the rubric.
+
+Then delete the `.healthcheck/tmp/security-*` scratch files.
 
 ## Finding Severity Guide
 
@@ -529,15 +577,15 @@ Then delete `.healthcheck/tmp/security-*.md` and `.healthcheck/tmp/entry-points.
 | Prototype pollution | Deep merge of attacker object | major |
 | ECB / DES / hardcoded IV | Broken crypto primitive | major |
 | Math.random for security | Token/ID/nonce generation | major |
-| CORS wildcard + credentials | `origin:'*'` + `credentials:true` | critical |
-| CORS wildcard / origin reflection | Any origin allowed | major |
+| CORS origin reflection + credentials | `origin: true` + `credentials: true` | critical |
+| CORS wildcard, or reflection without credentials | Any origin allowed on non-public data | major |
 | Webhook signature not verified | Trusts unverified payload | major |
 | Debug mode in prod | `DEBUG=True` | major |
 | Default credentials | `password: admin` | critical |
 | Permissive CSP / missing headers / HTTP in prod | Config hardening gaps | minor |
-| Overly permissive IAM / public bucket / SG 0.0.0.0/0 | IaC exposure | critical |
-| Unencrypted storage | `encrypted = false` | major |
-| Tauri broad allowlist / Electron nodeIntegration | Desktop sandbox escape | major–critical |
+| Firestore/Storage/RTDB rules open, or any signed-in user; Supabase table without RLS | Rules are the only access control | critical |
+| Owner can write privilege fields through the rules | `request.resource.data` unchecked | major–critical |
+| Tauri broad capability / Electron nodeIntegration | Desktop sandbox escape | major–critical |
 | Flutter/Swift secret in storage / TLS disabled | Mobile data exposure | major–critical |
 | macOS XPC listener accepts any / PID-checked client | Helper callable by any local process | major (critical as root) |
 | macOS root helper acts on a user-writable path by path | Symlink/hardlink/TOCTOU → root | critical |
@@ -547,16 +595,16 @@ Then delete `.healthcheck/tmp/security-*.md` and `.healthcheck/tmp/entry-points.
 | macOS injection entitlements / no hardened runtime | TCC and helper-trust inheritance | major–critical |
 | macOS root process runs user-writable binary / passes DYLD_* | User → root | major–critical |
 | Prompt/tool injection into exec | LLM agent RCE path | major–critical |
+| MCP HTTP transport without Origin check or auth | Any web page or host drives the tools | major–critical |
 | Pipe-to-shell installer / lifecycle RCE | Supply-chain trust | major |
 
 ## Confidence Tiers per Detection Method
 
 | Method | Confidence |
 |---|---|
-| Semgrep / tflint match | `deterministic` |
+| Semgrep match that survived Step 16 | `deterministic` |
 | Read the code and traced flow end-to-end | `native` |
-| AST query (tree_sitter langs) | `tree_sitter` |
-| Grep pattern match, flow not fully traced | `heuristic` |
+| Grep match where the line itself is the defect (no flow to trace) | `heuristic` |
 
 ## Constraints
 
@@ -564,8 +612,8 @@ Then delete `.healthcheck/tmp/security-*.md` and `.healthcheck/tmp/entry-points.
   falsely high score. Enumerate entry points fully; do not sample.
 - NEVER emit a `major`/`critical` finding without running it through the Step 16 verification
   pass and quoting the offending line into `snippet`.
-- NEVER flag test files (`*.test.*`, `*.spec.*`, `__tests__/`, `test/`, fixtures, seeds) at the
-  same severity as production — demote one level or drop.
+- NEVER flag test files (`*.test.*`, `*.spec.*`, `__tests__/`, `test/`, fixtures). A seed that also
+  runs in production is production code.
 - NEVER flag code inside comments; NEVER flag parameterized queries, the `sql`...`` tagged
   template, DOMPurify-wrapped HTML, `execFile`/array-form exec, or non-security `Math.random`
   (see `shared/security-calibration.md`).
@@ -608,7 +656,7 @@ const result = await db.query('SELECT * FROM users WHERE email = $1', [email]);
 - Preserve existing test behavior
 
 ## Verification
-- Run: `npm test -- --grep "findUserByEmail"`
+- Run the project's tests for `src/db/users.ts`
 - Run: `git grep -nP "query\(\s*\`" src/db/` and confirm zero interpolated queries
 ```
 
@@ -655,19 +703,19 @@ res.json({ data: order.rows[0] });
 - Preserve the response shape
 
 ## Verification
-- Run: `npm test -- --grep "orders"`
+- Run the project's tests for the orders routes
 - Manually: log in as user A, request an order id owned by user B → expect 404
 - Audit siblings: `git grep -nP "WHERE id = \\$1" src/api/` and confirm each has an owner scope
 ```
 
-### Example 3: CORS Wildcard with Credentials
+### Example 3: CORS Reflects Any Origin with Credentials
 
 ```
-# Fix: CORS wildcard allows any origin on authenticated API
+# Fix: CORS accepts any origin on a cookie-authenticated API
 
 ## Context
-The Express CORS config uses `origin: '*'` with `credentials: true`, letting any website make
-authenticated cross-origin requests and steal user data.
+The Express CORS config uses `origin: true` with `credentials: true`. It answers every site with its own
+origin, so any website a logged-in user visits can call the API and read the response.
 
 ## Location
 - File: src/server.ts
@@ -676,11 +724,11 @@ authenticated cross-origin requests and steal user data.
 
 ## Current behavior
 ```typescript
-app.use(cors({ origin: '*', credentials: true }));
+app.use(cors({ origin: true, credentials: true }));
 ```
 
 ## Required change
-Replace the wildcard with an env-driven allowlist:
+Replace the reflection with an env-driven allowlist:
 ```typescript
 const ALLOWED = (process.env.CORS_ALLOWED_ORIGINS || 'http://localhost:3000').split(',');
 app.use(cors({

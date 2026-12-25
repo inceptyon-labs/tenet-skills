@@ -1,0 +1,160 @@
+[
+  {
+    "id": "performance-loops",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "\\.(forEach|map|flatMap)\\(\\s*async",
+    "files": {
+      "api/orders.ts": ["orders.forEach(async (order) => {", "await Promise.all(ids.map(async (id) => load(id)))", "for (const o of orders) {", "for await (const row of rows) {", "while (cursor) {", "const names = users.map((u) => u.name)", "form.reset()"],
+      "web/Page.svelte": "for (const o of orders) await load(o)"
+    },
+    "expect": ["orders.ts:1", "orders.ts:2", "orders.ts:3", "orders.ts:4", "orders.ts:5", "web/Page.svelte:1"],
+    "reject": ["orders.ts:6", "orders.ts:7"]
+  },
+  {
+    "id": "performance-sequential-awaits",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "awk -F: '$1 == f",
+    "files": {
+      "api/page.ts": ["const user = await getUser(id)", "const plans = await getPlans()", "const flags = await getFlags()"],
+      "api/one.ts": ["const user = await getUser(id)", "", "", "", "const plans = await getPlans()"],
+      "api/two.ts": ["const solo = await getSolo()"]
+    },
+    "expect": ["api/page.ts:1", "api/page.ts:2", "api/page.ts:3"],
+    "reject": ["api/one.ts", "api/two.ts"]
+  },
+  {
+    "id": "performance-sync-io",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "readFileSync|writeFileSync",
+    "files": { "api/read.mjs": ["readFileSync('x')", "await readFile('x')"] },
+    "expect": ["api/read.mjs:1"],
+    "reject": ["api/read.mjs:2"]
+  },
+  {
+    "id": "performance-select-star",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "\\bselect\\s+\\*",
+    "files": { "api/q.ts": ["sql`select * from orders`", "sql`SELECT * FROM orders`", "sql`select id from orders`", "import * as select from 'x'"] },
+    "expect": ["api/q.ts:1", "api/q.ts:2"],
+    "reject": ["api/q.ts:3", "api/q.ts:4"]
+  },
+  {
+    "id": "performance-orm-lists",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "\\.(findMany|findAll)\\(",
+    "files": { "api/q.ts": ["db.query.orders.findMany()", "prisma.order.findMany({ where })", "Order.findAll()", "Order.find({})", "Order.find()", "items.find((i) => i.id === id)"] },
+    "expect": ["api/q.ts:1", "api/q.ts:2", "api/q.ts:3", "api/q.ts:4", "api/q.ts:5"],
+    "reject": ["api/q.ts:6"]
+  },
+  {
+    "id": "performance-drizzle-from",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "(?<!Array)(?<!Buffer)",
+    "files": { "api/q.ts": ["db.select().from(orders)", "  .from(orders)", "Array.from(set)", "Uint8Array.from(raw)", "Buffer.from(raw)"] },
+    "expect": ["api/q.ts:1", "api/q.ts:2"],
+    "reject": ["api/q.ts:3", "api/q.ts:4", "api/q.ts:5"]
+  },
+  {
+    "id": "performance-django-all",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "\\.objects\\.all\\(\\)",
+    "files": { "shop/views.py": ["Order.objects.all()", "Order.objects.all()[:50]"] },
+    "expect": ["shop/views.py:1"],
+    "reject": ["shop/views.py:2"]
+  },
+  {
+    "id": "performance-indexes",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "@@index",
+    "files": {
+      "db/schema.ts": ["userId: integer('user_id').references(() => users.id),", "index('orders_user_idx').on(t.userId),", "name: text('name'),"],
+      "prisma/schema.prisma": ["user User @relation(fields: [userId], references: [id])", "@@index([userId])"],
+      "drizzle/0001.sql": ["CREATE INDEX orders_user_idx ON orders (user_id);", "SELECT 1;"]
+    },
+    "expect": ["db/schema.ts:1", "db/schema.ts:2", "prisma/schema.prisma:1", "prisma/schema.prisma:2", "drizzle/0001.sql:1"],
+    "reject": ["db/schema.ts:3", "drizzle/0001.sql:2"]
+  },
+  {
+    "id": "performance-code-splitting",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "splitChunks|manualChunks",
+    "files": {
+      "vite.config.ts": ["codeSplitting: true,", "manualChunks: {},"],
+      "web/routes.tsx": ["const Page = lazy(() => import('./Page'))", "import { a } from './a'"]
+    },
+    "expect": ["vite.config.ts:1", "vite.config.ts:2", "web/routes.tsx:1"],
+    "reject": ["web/routes.tsx:2"]
+  },
+  {
+    "id": "performance-react-compiler",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "react-compiler|reactCompiler",
+    "files": {
+      "package.json": "{ \"devDependencies\": { \"babel-plugin-react-compiler\": \"1.0.0\" } }",
+      "apps/web/next.config.ts": "export default { reactCompiler: true }",
+      "apps/admin/vite.config.ts": "babel({ presets: [reactCompilerPreset()] })",
+      "docs/notes.md": "react-compiler"
+    },
+    "expect": ["package.json:1", "apps/web/next.config.ts:1", "apps/admin/vite.config.ts:1"],
+    "reject": ["docs/notes.md"]
+  },
+  {
+    "id": "performance-memo-components",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "\\bmemo\\(",
+    "files": { "web/Row.tsx": ["export const Row = memo(function Row() {})", "const Cell = React.memo(CellView)", "const total = useMemo(() => sum(rows), [rows])"] },
+    "expect": ["web/Row.tsx:1", "web/Row.tsx:2"],
+    "reject": ["web/Row.tsx:3"]
+  },
+  {
+    "id": "performance-body-chains",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "toSorted",
+    "files": { "web/List.tsx": ["const open = orders", "  .filter((o) => o.open)", "const top = orders.toSorted(byDate)", "orders.map((o) => <Row key={o.id} />)"] },
+    "expect": ["web/List.tsx:2", "web/List.tsx:3"],
+    "reject": ["web/List.tsx:4"]
+  },
+  {
+    "id": "performance-swift-fetch",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "@FetchRequest",
+    "files": { "App/Store.swift": ["let rows = try context.fetch(descriptor)", "try modelContext.fetch(descriptor)", "try viewContext.fetch(request)", "@Query private var items: [Item]", "try await api.fetch(url)"] },
+    "expect": ["App/Store.swift:1", "App/Store.swift:2", "App/Store.swift:3", "App/Store.swift:4"],
+    "reject": ["App/Store.swift:5"]
+  },
+  {
+    "id": "performance-swift-isolation",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "SWIFT_DEFAULT_ACTOR_ISOLATION",
+    "files": {
+      "App.xcodeproj/project.pbxproj": ["SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;", "SWIFT_VERSION = 6.0;"],
+      "Package.swift": ["swiftSettings: [.defaultIsolation(MainActor.self)]", ".enableUpcomingFeature(\"NonisolatedNonsendingByDefault\")"]
+    },
+    "expect": ["project.pbxproj:1", "Package.swift:1", "Package.swift:2"],
+    "reject": ["project.pbxproj:2"]
+  },
+  {
+    "id": "performance-dart-futures",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "(future|stream)",
+    "files": { "lib/orders.dart": ["FutureBuilder(future: _loadOrders(),", "future: widget.repo.load(id),", "future: api.get<Order>(id),", "stream: repo.watch(),", "future: _ordersFuture,"] },
+    "expect": ["lib/orders.dart:1", "lib/orders.dart:2", "lib/orders.dart:3", "lib/orders.dart:4"],
+    "reject": ["lib/orders.dart:5"]
+  },
+  {
+    "id": "performance-dart-lists",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "ListView|GridView",
+    "files": { "lib/list.dart": ["child: ListView(", "children: items.map((i) => Tile(i)).toList(),", "  ...items.map((i) => Tile(i)),", "  for (final i in items) Tile(i),", "for (final i in items) {", "ListView.builder("] },
+    "expect": ["lib/list.dart:1", "lib/list.dart:2", "lib/list.dart:3", "lib/list.dart:4"],
+    "reject": ["lib/list.dart:5", "lib/list.dart:6"]
+  },
+  {
+    "id": "performance-rust-blocking",
+    "file": "skills/tenet-performance/SKILL.md",
+    "contains": "reqwest::blocking",
+    "files": { "src-tauri/src/scan.rs": ["for e in fs::read_dir(p)? {", "std::fs::read(p)?;", "thread::sleep(d);", "let out = Command::new(\"git\")", "tokio::fs::read(p).await?;", "WalkDir::new(p)"] },
+    "expect": ["scan.rs:1", "scan.rs:2", "scan.rs:3", "scan.rs:4", "scan.rs:6"],
+    "reject": ["scan.rs:5"]
+  }
+]

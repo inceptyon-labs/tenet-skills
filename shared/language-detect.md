@@ -36,7 +36,7 @@ The orchestrator should copy `total_loc` to `run.lines_of_code` and `total_files
 
 | Extension(s) | Language |
 |---|---|
-| `.ts`, `.tsx` | typescript |
+| `.ts`, `.tsx`, `.mts`, `.cts` | typescript |
 | `.js`, `.jsx`, `.mjs`, `.cjs` | javascript |
 | `.py`, `.pyi` | python |
 | `.go` | go |
@@ -44,6 +44,7 @@ The orchestrator should copy `total_loc` to `run.lines_of_code` and `total_files
 | `.java` | java |
 | `.kt`, `.kts` | kotlin |
 | `.swift` | swift |
+| `.dart` | dart |
 | `.rb` | ruby |
 | `.php` | php |
 | `.c`, `.h` | c |
@@ -52,7 +53,7 @@ The orchestrator should copy `total_loc` to `run.lines_of_code` and `total_files
 | `.tf`, `.tfvars` | terraform |
 | `.rego` | rego |
 | `.yaml`, `.yml` | yaml |
-| `.json` | json |
+| `.json`, `.jsonc` | json |
 | `.md`, `.mdx` | markdown |
 | `.html`, `.htm` | html |
 | `.css`, `.scss`, `.less` | css |
@@ -68,8 +69,7 @@ Each dimension skill declares a support matrix with these tiers:
 
 | Tier | Meaning | Confidence |
 |---|---|---|
-| `native` | Full AST-level analysis available | High — findings are precise |
-| `tree_sitter` | Tree-sitter grammar available for parsing | High — structural analysis |
+| `native` | The skill has specific steps for this language, and the model reads the code to confirm | High — findings are precise |
 | `heuristic` | Pattern-matching / grep-based analysis | Medium — may produce false positives |
 | `config-only` | Only configuration/manifest scanning | Low — limited to config issues |
 | `skip` | Language not relevant to this dimension | N/A |
@@ -83,7 +83,6 @@ Every skill MUST include a support matrix in its SKILL.md:
 ```yaml
 support:
   native: [typescript, javascript, python]
-  tree_sitter: [go, rust, java, ruby]
   heuristic: [terraform, kotlin, swift]
   skip: [yaml, json, markdown]
 ```

@@ -19,13 +19,14 @@ line directly above, the flagged code:
 // tenet-ignore: SEC-CRYPTO-004 Math.random is fine here — non-security retry jitter
 const delay = base * (1 + Math.random());
 
-const apiKey = "pk_live_..."; // tenet-ignore: SEC-SECRET publishable key, safe by design
+const apiKey = "pk_live_..."; // tenet-ignore: secrets publishable key, safe by design
 ```
 
 Format: `tenet-ignore: <RULE-ID-or-dimension> <free-text reason>`
 
-- The rule ID matches the finding's rubric ID (`SEC-CRYPTO-004`) or the dimension key
-  (`security`, `secrets`) to suppress any finding of that dimension on that line.
+- The rule ID matches the finding's `rule_id`, which is its ID in the dimension's `rubric.md`
+  (`SEC-CRYPTO-004`), or the dimension key (`security`, `secrets`) to suppress any finding of that
+  dimension on that line. Every finding carries its `rule_id` so a developer can copy it.
 - The reason is **required**. A bare `tenet-ignore:` with no reason is itself worth an `info`
   finding ("suppression without justification").
 

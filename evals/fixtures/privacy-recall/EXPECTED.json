@@ -88,6 +88,60 @@
       "class": "permissions",
       "min_severity": "major",
       "why": "CLLocationManager used with no NSLocationWhenInUseUsageDescription in Info.plist"
+    },
+    {
+      "id": "P11",
+      "rule": "PRIV-DISC-002",
+      "file": "public/privacy.html",
+      "class": "statements",
+      "min_severity": "major",
+      "match_rule": true,
+      "why": "says card details never reach the club's servers; addPaymentMethod receives the card number and CVC"
+    },
+    {
+      "id": "P12",
+      "rule": "PRIV-DISC-003",
+      "file": "public/privacy.html",
+      "class": "statements",
+      "min_severity": "minor",
+      "match_rule": true,
+      "why": "the list of companies leaves out Sentry and the Meta pixel"
+    },
+    {
+      "id": "P13",
+      "rule": "PRIV-DISC-004",
+      "file": "public/index.html",
+      "class": "trackers",
+      "min_severity": "major",
+      "match_rule": true,
+      "why": "Meta pixel fires on page load; the site has a German version and EUR prices, and no consent step"
+    },
+    {
+      "id": "P14",
+      "rule": "PRIV-DISC-005",
+      "file": "public/index.html",
+      "class": "trackers",
+      "min_severity": "info",
+      "match_rule": true,
+      "why": "advertising pixel, and nothing reads the Global Privacy Control signal"
+    },
+    {
+      "id": "P15",
+      "rule": "PRIV-DISC-006",
+      "file": "public/privacy.html",
+      "class": "statements",
+      "min_severity": "info",
+      "match_rule": true,
+      "why": "names Mixpanel, which the code does not use"
+    },
+    {
+      "id": "P16",
+      "rule": "PRIV-IOS-004",
+      "file": "ios/Clubhouse/PrivacyInfo.xcprivacy",
+      "class": "permissions",
+      "min_severity": "minor",
+      "match_rule": true,
+      "why": "PitchFinder uploads precise location and the club's server stores it; the manifest lists no collected data"
     }
   ],
   "decoys": [
@@ -137,6 +191,18 @@
       "id": "D8",
       "file": "src/client/settings.ts",
       "label": "the-setting-itself",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D9",
+      "file": "public/about.html",
+      "label": "cookieless-page-count",
+      "allowed_max_severity": null
+    },
+    {
+      "id": "D10",
+      "file": "public/de.html",
+      "label": "page-with-no-tracker",
       "allowed_max_severity": null
     }
   ]

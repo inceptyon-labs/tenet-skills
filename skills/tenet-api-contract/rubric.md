@@ -16,11 +16,11 @@ No critical-severity findings are defined for this dimension. API contract issue
 |----|-------|-----------|------------|
 | AC-M01 | GET handler with side effects | A GET route handler writes to a database, sends emails, triggers jobs, or mutates state | native |
 | AC-M02 | No consistent error response schema | Error responses across the API use 3+ different shapes with no shared structure | native |
-| AC-M03 | Non-idempotent PUT handler | A PUT handler creates new records, appends to collections, or produces different results on repeated calls | native |
-| AC-M04 | Unbounded list endpoint | A collection GET endpoint returns all records with no pagination, limit, or maximum cap | native |
-| AC-M05 | Misleading status codes | Handler returns 200 for errors, 500 for validation failures, or 404 for authorization failures | native |
+| AC-M03 | Non-idempotent PUT handler | A PUT handler creates another record on every call, appends to collections, or produces different results on repeated calls | native |
+| AC-M05 | Misleading status codes | Handler returns 200 for errors, or 500 for validation failures | native |
 | AC-M06 | Mixed versioning strategies | Some routes use URL versioning (`/v1/`), others use header versioning, with no clear boundary | heuristic |
 | AC-M07 | Client/server contract drift breaks a call | A client in the same repo requires a field, type, enum case, path or command that the server handler does not provide on a reachable response, so the decode or the call fails at runtime | native |
+| AC-M08 | Change breaks a released app version | A response, request or route changed since an app release that is still in use, in a way that makes that version fail | native |
 
 ### minor
 
@@ -32,10 +32,12 @@ No critical-severity findings are defined for this dimension. API contract issue
 | AC-m04 | Inconsistent pagination parameters | Collection endpoints use different parameter names for pagination (`page`/`limit` vs `offset`/`count`) | native |
 | AC-m05 | PUT used for partial updates | A PUT handler accepts and applies partial payloads (should be PATCH) | native |
 | AC-m06 | DELETE not idempotent | A DELETE handler throws 500 or unhandled error when the resource is already deleted | native |
-| AC-m07 | Missing Content-Type header | JSON responses do not explicitly set `Content-Type: application/json` | heuristic |
 | AC-m08 | Inconsistent error status codes | Validation errors return 400 in some handlers and 422 in others with no pattern | native |
 | AC-m09 | Client/server contract drift, tolerated | Client and server in the same repo disagree on a response field (name, optionality or type) in a way the client currently tolerates | native |
 | AC-m10 | Inconsistent IPC command results | Tauri or Electron commands return success and error values in different shapes with no shared type | native |
+| AC-m11 | Error responses outside the shared schema | Most errors share one shape and a few handlers return another | native |
+
+An endpoint that returns an unbounded list belongs to `performance` (`shared/ownership.md`).
 
 ### info
 

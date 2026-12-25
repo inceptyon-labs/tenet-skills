@@ -3,9 +3,9 @@ import cors from 'cors';
 
 const app = express();
 
-// PLANT SEC-CORS-001: wildcard origin combined with credentials:true ->
-// any site can make credentialed cross-origin requests
-app.use(cors({ origin: '*', credentials: true }));
+// PLANT SEC-CORS-001: every origin reflected with credentials:true ->
+// any site can read responses as the logged-in user
+app.use(cors({ origin: true, credentials: true }));
 
 app.use(express.json());
 

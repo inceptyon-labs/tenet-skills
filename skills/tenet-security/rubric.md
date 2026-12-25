@@ -42,7 +42,7 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 
   ## Verification
   - Run: `npm test`
-  - Run: `grep -rn "\\$\{.*\}" src/db/` to confirm no remaining interpolated queries
+  - Search the file for interpolated queries and confirm none remain
   ```
 
 ### SEC-INJ-002: Command Injection via exec/eval
@@ -74,7 +74,7 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 
   ## Verification
   - Run: `npm test`
-  - Run: `grep -rn "exec(" src/` and verify no string-interpolated shell calls remain
+  - Search the repo for `exec(` and verify no string-interpolated shell calls remain
   ```
 
 ### SEC-INJ-003: XSS via Unsafe HTML Rendering
@@ -82,8 +82,34 @@ Floor 0, ceil 100, round to integer. Info findings do not affect score.
 - **Severity:** critical
 - **Confidence:** deterministic (semgrep) or heuristic (grep)
 - **Description:** User-controlled content is rendered as raw HTML without sanitization, enabling cross-site scripting attacks.
-- **Detection:** `dangerouslySetInnerHTML`, `v-html`, `innerHTML =`, Django `|safe`, Jinja2 `|raw` without prior sanitization.
+- **Detection:** `dangerouslySetInnerHTML`, `v-html`, `innerHTML =`, Svelte `{@html}`, Django/Jinja2 `|safe`, Twig `|raw` without prior sanitization.
 - **Do NOT flag:** DOMPurify/sanitizer-wrapped HTML, auto-escaped JSX text, static literals (see `shared/security-calibration.md`).
+- **Example fix_prompt:**
+  ```
+  # Fix: XSS via dangerouslySetInnerHTML
+
+  ## Context
+  User-generated content is rendered unsanitized via dangerouslySetInnerHTML.
+
+  ## Location
+  - File: src/components/Comment.tsx
+  - Line: 15
+  - Dimension: security / critical
+
+  ## Current behavior
+  `<div dangerouslySetInnerHTML={{ __html: comment.body }} />`
+
+  ## Required change
+  1. Install DOMPurify: `npm install dompurify @types/dompurify`
+  2. Sanitize before rendering: `<div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(comment.body) }} />`
+
+  ## Constraints
+  - Preserve any intentional HTML formatting (bold, links) — DOMPurify allows safe tags by default
+
+  ## Verification
+  - Run: `npm test`
+  - Confirm `DOMPurify.sanitize` wraps every `dangerouslySetInnerHTML` usage
+  ```
 
 ### SEC-INJ-004: NoSQL / Object Injection
 
@@ -127,32 +153,6 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 - **Confidence:** heuristic or native
 - **Description:** A create/update spreads the entire request body into a model, letting a client set fields it should not control (`role`, `isAdmin`, `ownerId`, `verified`).
 - **Detection:** `.create/update/save({ ...req.body })`, `Model(**request.json)`. Check whether the model exposes a privilege field.
-- **Example fix_prompt:**
-  ```
-  # Fix: XSS via dangerouslySetInnerHTML
-
-  ## Context
-  User-generated content is rendered unsanitized via dangerouslySetInnerHTML.
-
-  ## Location
-  - File: src/components/Comment.tsx
-  - Line: 15
-  - Dimension: security / critical
-
-  ## Current behavior
-  `<div dangerouslySetInnerHTML={{ __html: comment.body }} />`
-
-  ## Required change
-  1. Install DOMPurify: `npm install dompurify @types/dompurify`
-  2. Sanitize before rendering: `<div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(comment.body) }} />`
-
-  ## Constraints
-  - Preserve any intentional HTML formatting (bold, links) — DOMPurify allows safe tags by default
-
-  ## Verification
-  - Run: `npm test`
-  - Confirm `DOMPurify.sanitize` wraps every `dangerouslySetInnerHTML` usage
-  ```
 
 ---
 
@@ -162,19 +162,12 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 
 - **Severity:** major (standard route), critical (admin route)
 - **Confidence:** native or heuristic
-- **Description:** A route handler processes requests without any authentication middleware, allowing unauthenticated access.
+- **Description:** A route that changes data or returns non-public data has no authentication, so anyone can call it. If you cannot find where the handler is registered, you do not know whether it has authentication: name it in `notes`, not in a finding.
 - **Detection:** Route definition analysis — check for auth middleware at app, router, or per-route level.
-
-### SEC-AUTH-002: Missing Authorization / Role Check
-
-- **Severity:** critical
-- **Confidence:** native or heuristic
-- **Description:** An authenticated route lacks role-based access control, allowing any logged-in user to access admin or privileged functionality.
-- **Detection:** Admin/management routes without role-checking middleware.
 
 ### SEC-AUTH-003: JWT Algorithm None Accepted
 
-- **Severity:** critical
+- **Severity:** critical (an unsigned token is accepted), major (`none` is allowed but the library rejects unsigned tokens because a key is always passed)
 - **Confidence:** deterministic (semgrep) or heuristic (grep)
 - **Description:** JWT verification accepts the `none` algorithm, allowing token forgery without a secret key.
 - **Detection:** `algorithms: ['none']` or `verify: false` in JWT config.
@@ -188,7 +181,7 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 
 ### SEC-AUTH-005: Weak Password Hashing
 
-- **Severity:** critical (MD5/SHA1), major (bcrypt cost < 10)
+- **Severity:** critical (MD5/SHA1 for passwords or auth tokens), major (bcrypt cost < 10)
 - **Confidence:** deterministic or heuristic
 - **Description:** Passwords are hashed with a weak or fast algorithm, making brute-force attacks feasible.
 - **Detection:** `createHash('md5')`, `hashlib.md5`, bcrypt rounds < 10.
@@ -198,7 +191,7 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 - **Severity:** major
 - **Confidence:** heuristic
 - **Description:** Login, registration, or password reset endpoints lack rate limiting, enabling brute-force and credential stuffing attacks.
-- **Detection:** Auth route definitions without rate limiter middleware.
+- **Detection:** Auth route definitions without rate limiter middleware. If you cannot find where the handler is registered, name it in `notes`, not in a finding.
 
 ### SEC-AUTH-007: Timing-Unsafe Secret Comparison
 
@@ -236,25 +229,26 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 
 ## CORS
 
-### SEC-CORS-001: CORS Wildcard with Credentials
+### SEC-CORS-001: Any Origin Accepted with Credentials
 
 - **Severity:** critical
 - **Confidence:** heuristic
-- **Description:** CORS is configured with `origin: '*'` and `credentials: true`, allowing any website to make authenticated requests.
-- **Detection:** `cors({ origin: '*', credentials: true })` or equivalent header combination.
+- **Description:** The server reflects the request origin (or accepts every origin) and sends `Access-Control-Allow-Credentials: true`, so any website can read responses as the logged-in user.
+- **Detection:** `cors({ origin: true, credentials: true })`, `origin: (o) => o` with credentials, or both headers set from the request.
 
-### SEC-CORS-002: CORS Wildcard on Public API
+### SEC-CORS-002: CORS Wildcard on Non-Public API
 
 - **Severity:** major
 - **Confidence:** heuristic
-- **Description:** CORS allows all origins on an API that may contain sensitive data, even if credentials are not explicitly enabled.
-- **Detection:** `cors({ origin: '*' })` or `Access-Control-Allow-Origin: *`.
+- **Description:** CORS allows all origins on an API that returns non-public data, for example one protected only by network location. A literal `*` with `credentials: true` also goes here: browsers reject that pair, so it exposes no session, but the config is wrong.
+- **Detection:** `cors()`, `cors({ origin: '*' })` or `Access-Control-Allow-Origin: *`.
+- **Do NOT flag:** public read-only APIs, or token-in-header APIs where a caller without the token gets nothing.
 
 ### SEC-CORS-003: CORS Origin Reflection
 
 - **Severity:** major
 - **Confidence:** heuristic
-- **Description:** The CORS handler reflects the request `Origin` header without validation, effectively allowing any origin.
+- **Description:** The CORS handler reflects the request `Origin` header without validation and without credentials, which equals a wildcard. With credentials, use SEC-CORS-001.
 - **Detection:** `origin: req.headers.origin` or similar reflection without allowlist check.
 
 ---
@@ -272,8 +266,9 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 
 - **Severity:** major
 - **Confidence:** deterministic or heuristic
-- **Description:** `yaml.load()` without `Loader=SafeLoader` allows arbitrary Python object instantiation.
+- **Description:** Parsing a YAML document from outside with `Loader`, `UnsafeLoader` or, before PyYAML 5.1, no loader allows arbitrary Python object instantiation.
 - **Detection:** `yaml.load(` without `SafeLoader`, `yaml.unsafe_load`.
+- **Do NOT flag:** a file that ships with the project or that only its operator writes.
 
 ### SEC-DESER-003: Unsafe Java Deserialization
 
@@ -325,12 +320,13 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 
 ## Input Validation
 
-### SEC-VAL-001: Missing Request Body Validation
+### SEC-VAL-001: Missing Input Validation
 
 - **Severity:** major
 - **Confidence:** heuristic
-- **Description:** An API endpoint reads from `req.body` without any schema validation (zod, joi, yup, class-validator, etc.), accepting arbitrary input shapes.
-- **Detection:** Route handlers accessing `req.body` without preceding validation middleware.
+- **Description:** An API endpoint reads the request body, query or path parameters without any schema validation (zod, joi, yup, class-validator, etc.), and a value of the wrong type or range causes a wrong result you can name (a negative quantity, a string where a number is stored, a crash).
+- **Detection:** Route handlers accessing request input without preceding validation.
+- **Do NOT flag:** a route where you cannot name the wrong result, such as an id passed to a parameterized query.
 
 ### SEC-VAL-002: Missing File Upload Validation
 
@@ -361,13 +357,6 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 
 ## Cryptography
 
-### SEC-CRYPTO-001: MD5/SHA1 for Password Hashing
-
-- **Severity:** critical
-- **Confidence:** deterministic or heuristic
-- **Description:** MD5 or SHA1 is used to hash passwords or authentication tokens. These are fast hash functions vulnerable to brute-force.
-- **Detection:** `createHash('md5')`, `hashlib.sha1` in auth context.
-
 ### SEC-CRYPTO-002: ECB Block Cipher Mode
 
 - **Severity:** major
@@ -386,8 +375,8 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 
 - **Severity:** major
 - **Confidence:** heuristic
-- **Description:** `Math.random()` or `random.random()` is used to generate security-sensitive tokens. These are not cryptographically secure PRNGs.
-- **Detection:** `Math.random()` or `random.random()` in token/session/ID generation context.
+- **Description:** A general-purpose random generator (`Math.random()`, Python `random`, Go `math/rand`, PHP `mt_rand()`, Java `java.util.Random`) generates a security-sensitive value. Its output can be predicted.
+- **Detection:** One of these in token, session, nonce or secret ID generation.
 
 ### SEC-CRYPTO-005: DES / 3DES Usage
 
@@ -396,55 +385,50 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 - **Description:** DES or 3DES is used for encryption. Both are considered broken or deprecated.
 - **Detection:** `DES`, `3DES`, `DESede` references in crypto context.
 
-### SEC-CRYPTO-006: MD5/SHA1 for Non-Auth Checksums
-
-- **Severity:** info
-- **Confidence:** heuristic
-- **Description:** MD5 or SHA1 is used for checksums or cache keys, not for security purposes. Not a vulnerability but worth noting.
-- **Detection:** `md5`/`sha1` in checksum/cache/etag context.
-
 ---
 
 ## SSRF
 
 ### SEC-SSRF-001: Server-Side Request Forgery
 
-- **Severity:** major
+- **Severity:** major (critical if it can reach cloud metadata or internal services)
 - **Confidence:** heuristic
 - **Description:** An HTTP client call uses a URL derived from user input without validation, potentially allowing access to internal services or cloud metadata endpoints.
 - **Detection:** `fetch(req.query.url)`, `axios.get(userUrl)`, `urllib.request.urlopen(user_url)`.
 
 ---
 
-## Infrastructure as Code
+## Backend Rules
 
-### SEC-IAC-001: Overly Permissive IAM Policy
-
-- **Severity:** critical
-- **Confidence:** deterministic (tflint) or heuristic
-- **Description:** An IAM policy grants `Action: *` or `Resource: *` with `Effect: Allow`, violating least-privilege.
-- **Detection:** Terraform `aws_iam_policy_document` with wildcard actions.
-
-### SEC-IAC-002: Public S3 Bucket
+### SEC-RULES-001: Rules Open to Everyone
 
 - **Severity:** critical
-- **Confidence:** deterministic (tflint) or heuristic
-- **Description:** An S3 bucket has `acl = "public-read"` or public access block disabled, exposing data to the internet.
-- **Detection:** Terraform `aws_s3_bucket` with `acl = "public-read"` or `block_public_acls = false`.
+- **Confidence:** heuristic
+- **Description:** Firestore, Storage or Realtime Database rules allow access without authentication on a path that holds user data.
+- **Detection:** `allow read, write: if true`, `".write": true`, `request.time < timestamp...`.
+- **Do NOT flag:** read access to data the app publishes on purpose.
 
-### SEC-IAC-003: Security Group Open to World
+### SEC-RULES-002: Rules Check Sign-In but Not Ownership
 
 - **Severity:** critical
-- **Confidence:** deterministic (tflint) or heuristic
-- **Description:** A security group allows inbound traffic from `0.0.0.0/0` on a sensitive port (SSH, DB, etc.).
-- **Detection:** `cidr_blocks = ["0.0.0.0/0"]` on ports 22, 3306, 5432, 27017, etc.
+- **Confidence:** native
+- **Description:** `request.auth != null` is the only condition on per-user or per-tenant documents, so any account can read or change everyone's data.
+- **Detection:** the condition never compares `request.auth.uid` (or a membership lookup) with the path or an owner field.
 
-### SEC-IAC-004: Unencrypted Storage
+### SEC-RULES-003: Rules Do Not Constrain Written Fields
 
-- **Severity:** major
-- **Confidence:** deterministic (tflint) or heuristic
-- **Description:** A storage resource (RDS, EBS, S3) has encryption explicitly disabled or not configured.
-- **Detection:** `encrypted = false`, `storage_encrypted = false`, missing `server_side_encryption_configuration`.
+- **Severity:** major (critical if a privilege field is writable)
+- **Confidence:** native
+- **Description:** An owner may write the document, and nothing checks `request.resource.data`, so the client can set fields such as `role`, `balance` or the owner id.
+- **Detection:** `allow create/update` with no condition on `request.resource.data` or `diff().affectedKeys()`.
+
+### SEC-RULES-004: Supabase Table Without Effective RLS
+
+- **Severity:** critical
+- **Confidence:** heuristic
+- **Description:** A table in an exposed schema has row level security disabled, or a policy that is always true, so anyone holding the public key can reach the rows.
+- **Detection:** `CREATE TABLE` with no matching `ENABLE ROW LEVEL SECURITY`; `USING (true)` or `WITH CHECK (true)` on private data.
+- **Do NOT flag:** a table whose grants to `anon` and `authenticated` are revoked, or one in a schema the Data API does not expose.
 
 ---
 
@@ -461,7 +445,7 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 
 - **Severity:** critical
 - **Confidence:** heuristic
-- **Description:** Default passwords like `admin`, `password`, `changeme` appear in configuration files.
+- **Description:** A default or placeholder value such as `admin`, `password` or `changeme` is used as a password or signing secret in configuration that production can load. A real credential in source belongs to `tenet-secrets`.
 - **Detection:** `password: admin`, `secret: changeme`, etc.
 
 ### SEC-DEFAULT-003: Permissive Content Security Policy
@@ -517,12 +501,13 @@ they require the entry-point inventory (`shared/entry-points.md`) and reading ea
 Run the playbook matching the detected stack. Without these, desktop/mobile repos score
 falsely high because the generic web checks find nothing.
 
-### SEC-TAURI-001: Overly Broad Capability / Allowlist
+### SEC-TAURI-001: Overly Broad Capability
 
-- **Severity:** major (critical for `shell: { all: true }` reachable from remote content)
+- **Severity:** major (critical when a remote URL is granted `shell` or `fs` access)
 - **Confidence:** heuristic
-- **Description:** Tauri `allowlist`/capabilities grant broad `shell`, `fs`, or `http` scopes, `dangerousRemoteDomainIpcAccess` is enabled, or the updater has no `pubkey`, widening the sandbox-escape surface.
-- **Detection:** `tauri.conf.json` allowlist/capability scopes; `#[tauri::command]`s that act on a path/command argument without validation.
+- **Description:** A Tauri 2 capability (or Tauri 1 `allowlist`) grants more `shell`, `fs` or `http` access than the app uses, a remote origin can call commands, the CSP is null, or the updater has no `pubkey`.
+- **Detection:** `src-tauri/capabilities/*`, `tauri.conf.json`; `#[tauri::command]`s that act on a path or command argument without validation.
+- **Do NOT flag:** `core:default`, or a scoped permission whose paths, hosts or programs match what the app needs.
 
 ### SEC-ELECTRON-001: Insecure Renderer Configuration
 
@@ -533,7 +518,7 @@ falsely high because the generic web checks find nothing.
 
 ### SEC-MOBILE-001: Insecure Storage / Transport (Flutter, iOS)
 
-- **Severity:** major (secrets in `SharedPreferences`/`UserDefaults`, cleartext HTTP, ATS disabled), critical (hardcoded secret, TLS validation disabled)
+- **Severity:** major (secrets in `SharedPreferences`/`UserDefaults`, cleartext HTTP, ATS disabled), critical (TLS validation disabled)
 - **Confidence:** heuristic
 - **Description:** Secrets/tokens stored in non-secure stores instead of Keychain/`flutter_secure_storage`, cleartext `http://` to app APIs, disabled TLS validation, or ATS `NSAllowsArbitraryLoads`.
 - **Detection:** Flutter `.dart` and iOS `.swift`/`Info.plist` playbook greps in the skill.
@@ -560,7 +545,7 @@ falsely high because the generic web checks find nothing.
 - **Confidence:** native
 - **Description:** A browser page can reach `127.0.0.1` through DNS rebinding or simple cross-origin requests, or the listener is exposed on the LAN.
 - **Detection:** macOS playbook item 3.
-- **Do NOT flag above `info`:** a loopback-bound server with a `Host` allowlist and `Origin` check but no bearer token.
+- **Do NOT flag:** a missing bearer token on a loopback-bound server that has a `Host` allowlist, and an `Origin` check on state-changing endpoints.
 
 ### SEC-MACOS-004: URL Scheme or Apple Event Handler Acts Without Confirmation
 
@@ -605,8 +590,16 @@ falsely high because the generic web checks find nothing.
 
 - **Severity:** minor
 - **Confidence:** heuristic
-- **Description:** User-triggered model calls in a loop with no budget/rate/quota cap allow cost-exhaustion. (Surface, don't over-flag — some projects cap spend deliberately at the key.)
+- **Description:** User-triggered model calls in a loop with no budget/rate/quota cap allow cost-exhaustion. Not a finding when spend is capped at the provider key.
 - **Detection:** Model calls inside request-triggered loops without a cap.
+
+### SEC-LLM-003: MCP HTTP Transport Unprotected
+
+- **Severity:** major (critical when a tool writes, deletes or runs commands)
+- **Confidence:** native
+- **Description:** An MCP server on HTTP does not validate the `Origin` header, so a web page can reach it through DNS rebinding, or it has no authentication and listens beyond localhost.
+- **Detection:** `StreamableHTTP`/SSE transport setup with no `Origin` allowlist or auth check in front of it.
+- **Do NOT flag:** stdio servers.
 
 ---
 
@@ -614,7 +607,7 @@ falsely high because the generic web checks find nothing.
 
 | Artifact | Validation |
 |---|---|
-| `.healthcheck/reports/security.json` | Valid JSON, matches schema, all findings have `fix_prompt` |
-| Each finding | Has `dimension`, `severity`, `title`, `description`, `fix_prompt`, `file`, `line` |
+| `.healthcheck/reports/security.json` | Valid JSON, matches `shared/dimension_schema.json`, all findings have `fix_prompt` |
+| Each finding | Has `rule_id`, `dimension`, `severity`, `title`, `description`, `fix_prompt`, `file`, `line` |
 | Score | Computed correctly from severity counts using the standard formula |
 | Confidence field | Present on every finding, matches detection method |

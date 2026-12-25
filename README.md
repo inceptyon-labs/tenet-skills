@@ -7,7 +7,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://code.claude.com/docs/en/plugins"><img src="https://img.shields.io/badge/Claude%20Code-plugin-8A2BE2.svg" alt="Claude Code Plugin"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-1.0.0-blue.svg" alt="Version"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Finceptyon-labs%2Ftenet-skills%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=blue" alt="Version"></a>
 </p>
 
 > *"I build in a twilight world."*
@@ -115,24 +115,25 @@ This runs the full audit pipeline:
 | # | Skill | Dimension | Default Weight |
 |---|---|---|---|
 | 1 | `tenet-security` | Security vulnerabilities | 1.5 |
-| 2 | `tenet-complexity` | Code complexity metrics | 1.1 |
-| 3 | `tenet-solid` | SOLID design principles | 1.1 |
-| 4 | `tenet-performance` | Performance anti-patterns | 1.0 |
-| 5 | `tenet-dependencies` | Dependency health | 1.3 |
-| 6 | `tenet-debt` | Technical debt markers | 1.1 |
-| 7 | `tenet-testing` | Test coverage & quality | 1.1 |
-| 8 | `tenet-docs` | Documentation completeness | 0.8 |
-| 9 | `tenet-accessibility` | Accessibility (a11y) | 0.8 |
-| 10 | `tenet-api-contract` | API design consistency | 1.0 |
-| 11 | `tenet-secrets` | Hardcoded secrets | 1.5 |
-| 12 | `tenet-errors` | Error handling quality | 1.3 |
-| 13 | `tenet-observability` | Logging, metrics, tracing | 1.0 |
-| 14 | `tenet-build-ci` | Build & CI configuration | 1.0 |
-| 15 | `tenet-privacy-data` | Privacy and PII handling | 1.3 |
-| 16 | `tenet-supply-chain-license` | Supply-chain and license risk | 1.2 |
-| 17 | `tenet-infra-cloud` | Infrastructure and cloud posture | 1.2 |
-| 18 | `tenet-database-migrations` | Database migration safety | 1.1 |
-| 19 | `tenet-release-ops` | Release operations readiness | 1.0 |
+| 2 | `tenet-correctness` | Logic bugs, races, broken invariants | 1.3 |
+| 3 | `tenet-complexity` | Code complexity metrics | 1.1 |
+| 4 | `tenet-solid` | SOLID design principles | 1.1 |
+| 5 | `tenet-performance` | Performance anti-patterns | 1.0 |
+| 6 | `tenet-dependencies` | Dependency health | 1.3 |
+| 7 | `tenet-debt` | Technical debt markers | 1.1 |
+| 8 | `tenet-testing` | Test coverage & quality | 1.1 |
+| 9 | `tenet-docs` | Documentation completeness | 0.8 |
+| 10 | `tenet-accessibility` | Accessibility (web, SwiftUI, Flutter) | 0.8 |
+| 11 | `tenet-api-contract` | API design consistency | 1.0 |
+| 12 | `tenet-secrets` | Hardcoded secrets | 1.5 |
+| 13 | `tenet-errors` | Error handling quality | 1.3 |
+| 14 | `tenet-observability` | Logging, metrics, tracing, Workers settings, crash reporting | 1.0 |
+| 15 | `tenet-build-ci` | Build & CI configuration | 1.0 |
+| 16 | `tenet-privacy-data` | Privacy and PII handling, and whether a public product's privacy policy matches its code | 1.3 |
+| 17 | `tenet-supply-chain-license` | Supply-chain and license risk | 1.2 |
+| 18 | `tenet-infra-cloud` | Infrastructure and cloud posture | 1.2 |
+| 19 | `tenet-database-migrations` | Database migration safety | 1.1 |
+| 20 | `tenet-release-ops` | Release operations readiness | 1.0 |
 
 ## Configuration
 
@@ -156,7 +157,7 @@ eslint = "auto"
 syft = "auto"
 grype = "auto"
 checkov = "auto"
-tfsec = "auto"
+zizmor = "auto"
 kube_linter = "auto"
 conftest = "auto"
 
@@ -187,6 +188,13 @@ infra-cloud = "off"
 # comments work too. See shared/suppressions.md.
 "SEC-DEFAULT-005" = "internal LAN-only tool, HTTP is intentional"
 
+[privacy]
+# For apps in a store and public sites: Tenet compares the privacy policy with the code.
+# public = true                                    # detected when unset
+# policy = "../my-site/privacy/index.html"         # path or https URL, when the policy is not in this repo
+# consent_before_trackers = "auto"                 # "auto": only with signs of EU, UK or Swiss visitors
+                                                   # "always" | "never"
+
 [testing.mutation]
 # Tenet ingests mutation reports; project CI/local scripts run the mutation tool.
 # off | informational | bonus
@@ -198,7 +206,8 @@ scope = "changed_files"
 report_paths = [
   ".healthcheck/mutation/mutation-testing.json",
   ".healthcheck/mutation/muter.json",
-  "mutation-report.json"
+  "mutation-report.json",
+  "reports/mutation/mutation.json"
 ]
 ```
 
@@ -213,25 +222,26 @@ Tenet integrates with these static analysis tools and report providers for deter
 | semgrep | security, errors | `pipx install semgrep` |
 | gitleaks | secrets | `brew install gitleaks` |
 | trufflehog | secrets | `brew install trufflehog` |
-| npm audit | dependencies | (bundled with npm) |
+| npm / pnpm / yarn / bun audit | dependencies | (bundled with the package manager) |
 | pip-audit | dependencies | `pipx install pip-audit` |
 | osv-scanner | dependencies | `brew install osv-scanner` |
-| trivy | dependencies, secrets | `brew install trivy` |
+| trivy | dependencies, secrets, infra-cloud, build-ci | `brew install trivy` |
 | syft | supply-chain-license | `brew install syft` |
-| grype | supply-chain-license, dependencies | `brew install grype` |
-| eslint | complexity, errors | `npm install -g eslint` |
+| grype | dependencies | `brew install grype` |
+| eslint | complexity, errors | (the project's own install and config) |
 | radon | complexity (Python) | `pipx install radon` |
 | gocyclo | complexity (Go) | `go install github.com/fzipp/gocyclo/cmd/gocyclo@latest` |
+| lizard | complexity (Swift) | `pipx install lizard` (1.26 or newer) |
 | hadolint | build-ci | `brew install hadolint` |
 | actionlint | build-ci | `brew install actionlint` |
-| axe-core | accessibility | `npm install -g @axe-core/cli` |
-| pa11y | accessibility | `npm install -g pa11y` |
+| zizmor | build-ci, supply-chain-license | `brew install zizmor` |
+| axe-core | accessibility (needs `[accessibility] urls`) | `npm install -g @axe-core/cli` |
+| pa11y | accessibility (needs `[accessibility] urls`) | `npm install -g pa11y` |
 | markdownlint | docs | `npm install -g markdownlint-cli` |
-| tflint | security, build-ci, infra-cloud | `brew install tflint` |
-| checkov | infra-cloud, security | `pipx install checkov` |
-| tfsec | infra-cloud, security | `brew install tfsec` |
+| tflint | infra-cloud | `brew install tflint` |
+| checkov | infra-cloud | `pipx install checkov` |
 | kube-linter | infra-cloud | `brew install kube-linter` |
-| conftest | infra-cloud, build-ci | `brew install conftest` |
+| conftest | infra-cloud | `brew install conftest` |
 | Muter | testing mutation report ingestion (Swift) | `brew install muter-mutation-testing/formulae/muter` |
 
 When a tool is missing but set to `"auto"`, the corresponding skill falls back to heuristic analysis. When set to `"required"`, the run fails with an install command.
@@ -246,6 +256,7 @@ These payload fields directly power specific parts of the Tenet dashboard:
 - `run.lines_of_code` → header value for **Lines of Code**
 - `dimensions[].checks` → per-dimension **What was tested** checklist
 - `dimensions[key="testing"].metrics.mutation_*` → **Mutation Testing** panel shown below the dimension table
+- `dimensions[key="accessibility"].metrics.ux_review_*` → score, date and location of the newest `ux-heuristic-review` run, when the project has one under `.ux-review/`. Also listed as a **UX review** check. It never changes a Tenet score
 
 If `checks` is omitted, the dashboard intentionally falls back to: "This skill did not report a structured list of checks. Score is derived from findings, metrics, and skill heuristics."
 
@@ -275,7 +286,7 @@ Info findings do not affect the score.
 
 ### Composite Score
 
-The composite score is the weighted average of all applicable dimensions:
+The composite score is the weighted average of all applicable dimensions that have a score:
 
 ```
 composite = Σ(score_i × weight_i) / Σ(weight_i)
@@ -283,7 +294,9 @@ composite = Σ(score_i × weight_i) / Σ(weight_i)
 
 ### Reproducibility
 
-Given the same commit SHA and tool versions, scores are **deterministic**. The scoring formula is pure arithmetic — no LLM judgment, randomness, or time-of-day inputs affect scores.
+The scoring formula is pure arithmetic: the same findings always give the same score. The findings come from two sources. Tool results repeat for the same commit, tool versions and advisory databases. Findings from reading the code are a model's judgment and can differ between runs, so treat small score changes on an unchanged commit as noise.
+
+If the audit of a dimension crashes, the run is marked partial. A partial run is printed but not uploaded, because its composite covers fewer dimensions. Pass `--allow-partial` to upload it anyway.
 
 ## Fix Prompts
 
@@ -299,6 +312,17 @@ Every finding includes a `fix_prompt` — a self-contained instruction designed 
 In the Tenet dashboard, click "Copy fix prompt" on any finding, then paste it into Claude Code.
 
 Line references are exact and 1-based. Source-local findings must keep `finding.line` and the fix prompt `## Location` block in sync. File-level or project-level findings use `line: null` in JSON and `Line: N/A` in the fix prompt.
+
+## Tests
+
+The search commands in the skill files are tested against small planted files, because a search that is broken matches nothing and looks like a clean result:
+
+```bash
+python3 evals/test-searches.py            # all skills, a few seconds
+python3 evals/test-searches.py errors     # one skill
+```
+
+Whether a model finds planted defects is measured separately with the fixtures in [`evals/fixtures/`](evals/fixtures/README.md).
 
 ## Dashboard API
 
@@ -351,6 +375,7 @@ tenet-skills/
 │   │   ├── SKILL.md
 │   │   └── rubric.md
 │   ├── tenet-security/          # Security vulnerabilities
+│   ├── tenet-correctness/       # Logic bugs
 │   ├── tenet-complexity/        # Code complexity
 │   ├── tenet-solid/             # SOLID principles
 │   ├── tenet-performance/       # Performance anti-patterns
@@ -373,10 +398,17 @@ tenet-skills/
 │   ├── schema.json              # Report JSON schema
 │   ├── dimension_schema.json    # Single-dimension report schema
 │   ├── severity.md              # Severity definitions
+│   ├── scan-discipline.md       # Search rules, worklog, what counts as a finding
+│   ├── verification.md          # Refute pass every finding must survive
+│   ├── ownership.md             # Which dimension reports which defect
+│   ├── suppressions.md          # Accepted findings
+│   ├── entry-points.md          # Route and entry-point recipes per framework
+│   ├── project-scale.md         # Solo and team scaling
+│   ├── security-calibration.md  # Flag / do-not-flag pairs
 │   ├── fix_prompt_template.md   # Fix prompt template
 │   ├── language-detect.md       # Language routing rules
 │   └── upload.sh                # Reference upload script
-├── evals/                       # Regression eval definitions
+├── evals/                       # Fixtures, scorer and search tests
 ├── README.md
 └── .gitignore
 ```

@@ -19,8 +19,10 @@ This skill identifies performance anti-patterns that are detectable without runt
 
 Follow `shared/scan-discipline.md` (complete every step, enumerate rather than sample, and §2a:
 report only issues that actually exist), `shared/verification.md` (every finding is confirmed
-against the code before it ships; unconfirmed candidates are dropped, not demoted), and
-`shared/severity.md` (severity is confirmed impact, never a hedge for doubt).
+against the code before it ships; unconfirmed candidates are dropped, not demoted),
+`shared/severity.md` (severity is confirmed impact, never a hedge for doubt),
+`shared/suppressions.md` (honor both mechanisms; set `suppressed` and `suppressed_reason`), and
+`shared/ownership.md` (leave out what another dimension reports).
 
 A finding must exist in this codebase on a path that can run. Do not report hypotheticals, dead
 code, style preferences, or anything an upstream check already prevents. Zero findings for a step
@@ -54,7 +56,7 @@ It **does** read:
 Read `.healthcheck/toolchain/language-census.json`. Determine:
 - Which languages are present and at what support tier
 - Whether a frontend framework is in use (check manifests for `react`, `vue`, `svelte`, `next`, `nuxt`, `gatsby` in `package.json` dependencies)
-- Whether an ORM or database library is present (check for `prisma`, `sequelize`, `typeorm`, `knex`, `mongoose`, `sqlalchemy`, `django`, `gorm`, `activerecord` in manifests)
+- Whether an ORM or database library is present (check for `drizzle-orm`, `@neondatabase/serverless`, a D1 binding, `prisma`, `sequelize`, `typeorm`, `knex`, `mongoose`, `sqlalchemy`, `django`, `gorm`, `activerecord` in manifests)
 
 Skip languages at the `skip` tier. For each supported language, run the applicable checks below.
 
@@ -64,13 +66,14 @@ Scan for loops that contain awaited database or network calls. This is the highe
 
 **TypeScript / JavaScript:**
 ```bash
-# Pattern: for/forEach/map loop containing await + DB call
-git grep -nP "for\s*\(" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+# Loops: for, for await, while, and callbacks passed to forEach/map
+git grep -nP "\bfor\s*(await\s*)?\(|\bwhile\s*\(|\.(forEach|map|flatMap)\(\s*async\b" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' ':!*.test.*' ':!*.spec.*'
   # Then check the loop body (next ~20 lines) for await + DB call patterns
 ```
 
 Look for these DB call signatures inside loops:
-- `await.*\.find(` / `.findOne(` / `.findMany(` / `.findAll(`
+- `await.*\.find(` / `.findOne(` / `.findFirst(` / `.findUnique(` / `.findMany(` / `.findAll(`
+- Drizzle `db.query.<table>.` / `db.select(` / `db.insert(`, Neon `` sql`…` ``, D1 `.prepare(`
 - `await.*\.query(` / `.execute(` / `.raw(`
 - `await.*\.get(` / `.fetch(` / `.select(`
 - `await.*prisma\.` / `await.*knex(` / `await.*sequelize\.`
@@ -95,6 +98,24 @@ git grep -nP "for .* in " -- '*.py'
 
 **Severity:** `major` for confirmed N+1 patterns. `minor` for `Promise.all(arr.map(` wrapping DB calls (parallelized but still N queries).
 
+### Step 1b: Sequential Independent Awaits
+
+Two awaits in a row where the second does not use the result of the first cost two round trips where
+one would do: `const user = await getUser(id); const plans = await getPlans();`. List awaits that sit
+within two lines of each other:
+
+```bash
+git grep -nP "=\s*await\b" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' ':!*.test.*' ':!*.spec.*' \
+  | awk -F: '$1 == f && $2 - l <= 2 { print p; print $0 } { f = $1; l = $2; p = $0 }' | uniq
+```
+
+Read each pair. Report it when both calls do I/O, the second needs nothing from the first, and the
+code runs per request or per page load; the fix is `Promise.all`. Not findings: a check that must pass
+before the next call (auth, validation), writes that must happen in order, queries inside one
+transaction, and pairs in scripts or tests.
+
+**Severity:** `minor`.
+
 ### Step 2: Synchronous I/O in Hot Paths
 
 Detect synchronous/blocking I/O calls that should be asynchronous.
@@ -102,7 +123,7 @@ Detect synchronous/blocking I/O calls that should be asynchronous.
 **TypeScript / JavaScript:**
 ```bash
 # Sync filesystem calls in non-config/non-setup files
-git grep -nP "readFileSync|writeFileSync|existsSync|readdirSync|statSync|mkdirSync|appendFileSync" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+git grep -nP "readFileSync|writeFileSync|existsSync|readdirSync|statSync|mkdirSync|appendFileSync" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
 ```
 
 Exclude files that are clearly setup/build/config:
@@ -113,7 +134,7 @@ Exclude files that are clearly setup/build/config:
 **Python:**
 ```bash
 # Blocking calls in async functions
-git grep -nP "def async|async def" -- '*.py'
+git grep -nP "\basync def\b" -- '*.py'
   # Then check for: open(), requests.get/post, time.sleep, subprocess.run
 ```
 
@@ -126,17 +147,20 @@ Scan for database queries that fetch unlimited rows — these are time bombs tha
 **All languages:**
 ```bash
 # SELECT * without WHERE or LIMIT
-git grep -nP "SELECT \*" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.py' '*.go' '*.java' '*.rb'
+git grep -nPi "\bselect\s+\*" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' '*.py' '*.go' '*.java' '*.kt' '*.rb' '*.php' '*.rs'
 # Check for absence of WHERE / LIMIT / OFFSET / TOP in the same query string
 
-# ORM calls without limits
-git grep -nP "\.findAll\(\s*\)" -- '*.ts' '*.tsx' '*.js' '*.jsx'  # Empty findAll
-git grep -nP "\.find\(\s*\{\s*\}\)" -- '*.ts' '*.tsx' '*.js' '*.jsx'  # find({}) with no limit
-git grep -nP "Model\.objects\.all\(\)" -- '*.py'  # Django all() without [:N]
+# ORM list calls. Read each for limit / take / first
+git grep -nP "\.(findMany|findAll)\(|\.find\(\s*(\{\s*\})?\s*\)" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' ':!*.test.*' ':!*.spec.*'
+# Drizzle: db.select().from(table) with no .limit()
+git grep -nP "(?<!Array)(?<!Buffer)(?<!Readable)\.from\(\s*[A-Za-z_$]" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue' ':!*.test.*' ':!*.spec.*'
+# Django: all() without [:N]
+git grep -nP "\.objects\.all\(\)(?!\s*\[)" -- '*.py'
 ```
 
 Also flag:
 - `.find({})` or `.find()` without `.limit()` in Mongoose/MongoDB calls
+- `findMany()` or `db.select().from(table)` with no limit and no filter that bounds the rows. A small fixed table (plans, countries) is not a finding
 - `SELECT *` in raw queries (should specify columns)
 - Missing pagination in list endpoints (check route handlers returning array results without `skip`/`take`/`limit`/`offset` parameters)
 
@@ -152,14 +176,20 @@ If schema/migration files are present, check for likely missing indexes.
 # SQL migrations: *.sql in migrations/
 # Sequelize/TypeORM: model definition files
 # Django: models.py
+# Drizzle: files with pgTable( / sqliteTable( / mysqlTable(
+
+# Foreign keys and indexes, to compare
+git grep -nP "\.references\(|\b(index|uniqueIndex)\(|@relation\(|@@index|\bREFERENCES\b|\bCREATE\s+(UNIQUE\s+)?INDEX\b" -- '*.ts' '*.js' '*.mjs' '*.prisma' '*.sql'
 ```
 
 Check for:
-- Foreign key columns without `@index` (Prisma) or `INDEX` (SQL)
-- Columns used in `WHERE` clauses (cross-reference query patterns from Step 3) without indexes
-- `unique` constraints that could benefit from a unique index
+- Foreign key columns without `@@index` (Prisma), `index()` (Drizzle) or `INDEX` (SQL). Postgres and SQLite do not index a foreign key on their own, and `.references()` in Drizzle does not either
+- Columns used in `WHERE`, `JOIN` or `ORDER BY` (cross-reference query patterns from Step 3) without indexes
 
-**Severity:** `major` if the column is used in a WHERE clause found in the codebase. `minor` if it is a foreign key without a confirmed query pattern.
+A unique constraint and a primary key already create an index. Report a missing index only when you can
+name the query that needs it, or a delete on the parent table that has to scan the child table.
+
+**Severity:** `major` if a query on a request path filters, joins or sorts on the column. `minor` for a delete on the parent table or a query outside request paths.
 
 ### Step 5: Memory Leak Detection
 
@@ -168,29 +198,31 @@ Scan for common memory leak patterns.
 **TypeScript / JavaScript:**
 ```bash
 # addEventListener without corresponding removeEventListener
-git grep -nP "addEventListener" -- '*.ts' '*.tsx' '*.js' '*.jsx'
-# Check if the same file has a matching removeEventListener for each add
+git grep -nP "addEventListener" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
+# Check if the same file has a matching removeEventListener for each add. A { signal } that is
+# aborted on cleanup, or { once: true }, also removes the listener
 
 # setInterval without clearInterval
-git grep -nP "setInterval" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+git grep -nP "setInterval" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
 # Check if the returned ID is stored and cleared
 
 # Unbounded caches / Maps that grow without eviction
-git grep -nP "new Map\(\)|new Set\(\)|const cache|let cache|var cache" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+git grep -nP "new Map\(\)|new Set\(\)|const cache|let cache|var cache" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
 # Flag if module-level (not inside a function) and no .delete() or .clear() in the same file
 
 # Global/module-level array push without cleanup
-git grep -nP "\.push\(" -- '*.ts' '*.tsx' '*.js' '*.jsx'
-# Flag if pushing to a module-level array with no splice/pop/length=0
+git grep -nP "\.push\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
+# Flag if pushing to a module-level array with no splice/pop/length=0. One user reading another's
+# value from module-level state is a tenet-correctness finding
 ```
 
-**React-specific:**
+**React and Svelte:**
 ```bash
-# useEffect with addEventListener but no cleanup return
+# useEffect (React), onMount or $effect (Svelte) with addEventListener but no cleanup return
 # Pattern: useEffect(() => { ... addEventListener ... }) without return () => { removeEventListener }
 ```
 
-Read useEffect bodies (within ~15 lines of `useEffect(`) and flag if `addEventListener` appears without a cleanup return.
+Read the effect body (within ~15 lines of the call) and flag if `addEventListener` appears without a cleanup return, `signal` or `once`.
 
 **Python:**
 ```bash
@@ -209,64 +241,66 @@ Skip this step if no frontend framework detected in Step 0.
 ```bash
 # Check for large dependencies in package.json
 # Flag: moment (use date-fns or dayjs), lodash (use lodash-es or individual imports),
-#        aws-sdk (use @aws-sdk/client-*), faker (should be devDep only)
+#        aws-sdk (use @aws-sdk/client-*), @faker-js/faker imported by shipped code
 ```
 
 **Curated list of heavy/replaceable dependencies:**
 | Package | Issue | Alternative |
 |---|---|---|
 | `moment` | 329kB, mutable | `date-fns`, `dayjs` |
-| `lodash` | 72kB full bundle | `lodash-es` + tree-shaking, or individual `lodash.get` etc. |
+| `lodash` | 72kB full bundle | `lodash-es` + tree-shaking, or built-in methods (`?.` replaces `_.get`) |
 | `aws-sdk` | 3MB+ | `@aws-sdk/client-*` (v3, tree-shakeable) |
 | `chart.js` + all plugins | 200kB+ | Load plugins selectively |
-| `faker` in dependencies | Should be devDependencies only | Move to devDependencies |
+| `@faker-js/faker` imported by shipped code | Test data in the production bundle | Import it from tests and seeds only |
 | `@fortawesome/fontawesome-free` | 1.5MB | SVG icons or icon subset |
 
 ```bash
 # Check for dynamic imports / code splitting
 # Webpack: look for splitChunks in webpack.config.*
-# Vite: look for build.rollupOptions.output.manualChunks in vite.config.*
+# Vite: look for codeSplitting (Vite 8, build.rolldownOptions.output) or manualChunks (Vite 7 and
+#       earlier, build.rollupOptions.output) in vite.config.*
 # Next.js: check for next/dynamic imports
 # React.lazy: check for React.lazy / lazy( usage
-git grep -nP "splitChunks|manualChunks|React\.lazy|next/dynamic|import\(" -- '*.ts' '*.tsx' '*.js' '*.jsx'
+git grep -nP "splitChunks|manualChunks|codeSplitting|React\.lazy|next/dynamic|\bimport\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.svelte' '*.vue'
 ```
 
 Flag if:
-- No code splitting configuration found in a project with >20 route/page components
+- No code splitting found in a client-rendered project with >20 route/page components. Skip this check for Next.js, SvelteKit and React Router framework mode, which split by route on their own
 - Large dependencies are in `dependencies` (not `devDependencies`) without tree-shaking evidence
 
 **Severity:** `major` for heavy dependencies with lighter alternatives. `minor` for missing code splitting config.
 
 ### Step 7: React Re-render Hazards (React Projects Only)
 
-Skip this step if React is not detected in Step 0.
+Skip this step if React is not detected in Step 0. First check for React Compiler, which memoizes
+values, functions and JSX at build time:
 
 ```bash
-# Inline object props — creates new reference every render
-# Pattern: <Component prop={{ ... }} /> or <Component prop={[ ... ]} />
-git grep -nP "=\{\s*\{" -- '*.tsx' '*.jsx'
-git grep -nP "=\{\s*\[" -- '*.tsx' '*.jsx'
-
-# Inline function props — creates new function every render
-# Pattern: <Component onClick={() => ...} /> (but NOT in event handlers of native elements)
-git grep -nP "=\{\s*\(" -- '*.tsx' '*.jsx'
-git grep -nP "=\{\s*function" -- '*.tsx' '*.jsx'
-
-# Missing useMemo on expensive computations
-# Look for .filter().map(), .sort(), .reduce() chains NOT wrapped in useMemo
-git grep -nP "\.filter\(.*\.map\(|\.sort\(.*\.map\(|\.reduce\(" -- '*.tsx' '*.jsx'
-# Check if the result is wrapped in useMemo
-
-# Missing useCallback on functions passed as props to child components
-# This is heuristic — look for functions defined in component body and passed as props
+git grep -nP "react-compiler|reactCompiler" -- '*package.json' '*vite.config.*' '*next.config.*' '*babel.config.*' '*.babelrc' '*app.json' '*app.config.*'
 ```
 
-Apply these filters to reduce false positives:
-- Ignore inline props on native HTML elements (`<div>`, `<span>`, `<button>`) — only flag on custom components (PascalCase)
-- Ignore event handlers like `onClick`, `onChange` on native elements
-- Only flag `.filter().map()` chains if they operate on arrays of >0 estimated size (heuristic: check if the source is state or props, not a small constant)
+If it is enabled, record this step's check as `skipped` with that reason and go to Step 7b. With
+`compilationMode: 'annotation'` it compiles only components marked `"use memo"`; check the others.
 
-**Severity:** `minor` for inline object/function props on custom components. `major` for expensive computation chains (sort/filter/reduce on large data) without useMemo in components that re-render frequently (check if parent passes changing props).
+Without the compiler, a new object, array or function on each render costs something only when a
+memoized child or a Hook dependency array compares it. An inline prop on an ordinary component is not
+a finding. Start from the memoized components:
+
+```bash
+# Memoized components. Read their JSX call sites for inline {...}, [...] and arrow props
+git grep -nP "\bmemo\(" -- '*.ts' '*.tsx' '*.js' '*.jsx' ':!*.test.*'
+
+# Chains that recompute in the component body
+git grep -nP "\.(filter|sort|toSorted|reduce|flatMap)\(" -- '*.tsx' '*.jsx' ':!*.test.*'
+```
+
+Report only these:
+
+- An inline object, array or function passed to a `memo` component, so its memoization never hits.
+- A value created in the component body and listed in a `useEffect` dependency array, so the effect runs after every render.
+- A sort, filter or grouping in the component body, without `useMemo`, over a collection that grows with use, in a component that re-renders for unrelated reasons (typing in an input, a timer, a parent's state).
+
+**Severity:** `minor`.
 
 ### Step 7b: Swift and SwiftUI (Apple Platform Projects Only)
 
@@ -282,17 +316,23 @@ git grep -nP "(Data|String|NSData)\(contentsOf:|\.wait\(\)|DispatchSemaphore|Thr
 git grep -nP "\b(DateFormatter|NumberFormatter|ISO8601DateFormatter|MeasurementFormatter|JSONDecoder|JSONEncoder|NSRegularExpression)\(" -- '*.swift' ':!*Tests*'
 
 # Fetches. Look for one inside a loop (N+1) and for an unbounded @Query filtered in memory.
-git grep -nP "modelContext\.fetch\(|\.fetch\(\s*(FetchDescriptor|NSFetchRequest)|@Query\b|@FetchRequest\b" -- '*.swift' ':!*Tests*'
+git grep -nP "[cC]ontext\.fetch(Count)?\(|\.fetch\(\s*(FetchDescriptor|NSFetchRequest)|@Query\b|@FetchRequest\b" -- '*.swift' ':!*Tests*'
 
 # Long-lived callbacks that need tearing down.
 git grep -nP "Timer\.(scheduledTimer|publish)|NotificationCenter\.default\.(addObserver|publisher)|\.sink\s*\{|CADisplayLink\(" -- '*.swift' ':!*Tests*'
+
+# Code with no isolation annotation runs on the main actor when the module sets this to MainActor.
+git grep -nP "SWIFT_DEFAULT_ACTOR_ISOLATION|SWIFT_APPROACHABLE_CONCURRENCY|NonisolatedNonsendingByDefault|defaultIsolation\(" -- '*.pbxproj' '*.xcconfig' '*Package.swift' '*project.yml'
 ```
 
 Read each hit and report only these:
 
 - **Blocking call on the main actor.** `Data(contentsOf:)` with a remote URL, a semaphore wait, or
   a synchronous file read of unbounded size, reached from a view, a `@MainActor` type, or a UI
-  callback. A read of a small bundled file at launch is not a finding.
+  callback. With default isolation set to `MainActor`, every type without `nonisolated` counts as
+  `@MainActor`. With approachable concurrency on, a `nonisolated async` function called from the main
+  actor also stays there unless it is marked `@concurrent`. A read of a small bundled file at launch
+  is not a finding.
 - **Expensive object built per render.** A formatter, decoder or regex created inside `var body`,
   a row view, or a `ForEach` closure. Created once as a `static let` or stored property is correct.
 - **Work in `body`.** Sorting, filtering or grouping a collection that is not trivially small,
@@ -313,10 +353,10 @@ Skip this step if the census shows no Dart.
 
 ```bash
 # A Future or Stream created inline in build() restarts on every rebuild.
-git grep -nP "(future|stream):\s*(?!_|widget\.|snapshot)\w[\w.]*\(" -- '*.dart' ':!*_test.dart'
+git grep -nP "\b(future|stream):\s*\w[\w.]*(<[^>(]*>)?\(" -- '*.dart' ':!*_test.dart'
 
 # Eagerly built lists.
-git grep -nP "\b(ListView|GridView)\(\s*$|children:\s*\[?\s*(\.\.\.)?\w[\w.]*\.map\(" -- '*.dart' ':!*_test.dart'
+git grep -nP "\b(ListView|GridView)\(\s*$|children:\s*\[?\s*\w[\w.]*\.map\(|\.\.\.\w[\w.]*\.map\(|\bfor \((final|var) \w+ in [^)]+\)\s*(?!\{)\S" -- '*.dart' ':!*_test.dart'
 
 # Objects that must be disposed or cancelled.
 git grep -nP "\b(AnimationController|TextEditingController|ScrollController|PageController|TabController|FocusNode|StreamController)\(|\.listen\(|Timer\.periodic\(" -- '*.dart' ':!*_test.dart'
@@ -347,7 +387,7 @@ Skip this step if no `#[tauri::command]` exists.
 
 ```bash
 git grep -nP "#\[tauri::command" -- '*.rs'    # then read the fn declared under each
-git grep -nP "std::thread::sleep|std::fs::|\.blocking_|reqwest::blocking|Command::new\(.*\.output\(\)" -- '*.rs'
+git grep -nP "\bthread::sleep|(?<!tokio::)\bfs::\w+|\bWalkDir::new|\.blocking_\w+\(|reqwest::blocking|\bCommand::new\(" -- '*.rs' ':(exclude,glob)**/tests/**'
 ```
 
 A command declared as a plain `fn` (not `async fn`, and not `#[tauri::command(async)]`) runs on the
@@ -361,11 +401,12 @@ subprocess); `minor` for a bounded local read.
 
 ### Step 8: Compile Findings
 
-For each detected issue, create a finding object:
+For each detected issue, create a finding object. `rule_id` and `severity` come from `rubric.md`:
 
 ```json
 {
   "dimension": "performance",
+  "rule_id": "PERF-001",
   "severity": "major",
   "title": "N+1 query: User.findOne called inside forEach loop",
   "description": "Each iteration of the forEach loop on line 34 executes a separate database query to fetch a User record. With 100 items, this produces 101 queries (1 for the list + 100 for each user). Batch the query using a single findMany with an IN clause.",
@@ -393,23 +434,36 @@ Write `.healthcheck/reports/performance.json`:
 ```json
 {
   "key": "performance",
-  "score": 74,
+  "score": 81,
   "weight": 1.0,
-  "skill_version": "1.1.0",
-  "notes": "Scanned 47 TypeScript files and 12 Python files. Found 3 N+1 query patterns, 2 unbounded queries, 4 memory leak risks, and 1 bundle size issue. Primary concern: N+1 queries in orderService.ts and userController.ts causing O(n) database round-trips per request.",
+  "skill_version": "1.2.0",
+  "notes": "Scanned 47 TypeScript files and 12 Python files. 9 major and 3 minor findings: 3 N+1 query patterns, 2 unbounded queries, 2 pairs of sequential awaits, 4 memory leaks, and 1 bundle size issue. React Compiler is enabled, so re-render checks were skipped. Primary concern: N+1 queries in orderService.ts and userController.ts causing O(n) database round-trips per request.",
   "applicable": true,
   "metrics": {
     "files_scanned": 59,
     "n_plus_one_count": 3,
+    "sequential_await_count": 2,
     "sync_io_count": 0,
     "unbounded_query_count": 2,
     "missing_index_count": 0,
     "memory_leak_count": 4,
     "bundle_size_issues": 1,
     "react_rerender_issues": 0,
+    "suppressed_count": 0,
     "languages_analyzed": ["typescript", "python"]
   },
-  "findings": [ ... ]
+  "checks": [
+    { "name": "N+1 queries", "status": "failed", "count": 3, "description": "Read 41 loops and async callbacks" },
+    { "name": "Sequential awaits", "status": "failed", "count": 2 },
+    { "name": "Unbounded queries", "status": "failed", "count": 2 },
+    { "name": "Missing indexes", "status": "passed" },
+    { "name": "Listener and timer cleanup", "status": "failed", "count": 4 },
+    { "name": "Bundle size", "status": "failed", "count": 1 },
+    { "name": "React re-renders", "status": "skipped", "description": "React Compiler is enabled" }
+  ],
+  "findings": [
+    { "rule_id": "PERF-001", "severity": "major", "title": "N+1 query: User.findOne called inside forEach loop", "file": "src/services/orderService.ts", "line": 36, "confidence": "native", ... }
+  ]
 }
 ```
 
@@ -425,7 +479,7 @@ Write `.healthcheck/reports/performance.json`:
 - **Confirm before reporting.** A performance finding needs a stated mechanism from this code: which loop issues N queries, which handler blocks on sync I/O, which cache has no eviction and grows with real traffic. If you cannot state it from the code (for example, a Map that could grow unbounded but whose key space is a fixed enum), it is not a finding. Drop it; do not emit it as `minor` with a disclaimer.
 - **Exclude test files from most checks.** Test files (`*.test.*`, `*.spec.*`, `__tests__/`, `test/`, `tests/`) are excluded from N+1, sync I/O, and bundle checks. Memory leak checks still apply to test setup/teardown files.
 - **Exclude config/build files from sync I/O checks.** Files in `scripts/`, `bin/`, config files, and migration scripts may legitimately use synchronous I/O.
-- **All findings must include a fix_prompt.** Every finding must have a self-contained fix_prompt following the template in `shared/fix_prompt_template.md`.
+- **All findings must include a `rule_id` and a `fix_prompt`.** Every finding must have its ID from `rubric.md` and a self-contained fix_prompt following the template in `shared/fix_prompt_template.md`.
 
 ## fix_prompt Examples
 
@@ -473,7 +527,7 @@ const enrichedOrders = orders.map(order => ({
 - Ensure the fix handles the case where a user is not found (deleted user)
 
 ## Verification
-- Run existing tests: `npm test -- --grep "orderService"`
+- Run the project's test command for `src/services/orderService.ts`
 - Manually verify: Enable query logging (`prisma.$on('query')`) and confirm only 2 queries are executed regardless of order count
 ```
 
@@ -517,7 +571,7 @@ Ensure `handleResize` is a stable reference (defined outside the effect or wrapp
 - Preserve the dependency array — if handleResize is moved to useCallback, add it to the deps
 
 ## Verification
-- Run tests: `npm test -- --grep "NotificationBanner"`
+- Run the project's test command for `src/components/NotificationBanner.tsx`
 - Manual check: Mount and unmount the component 100 times in React DevTools Profiler and confirm no listener accumulation via `getEventListeners(window)` in Chrome DevTools
 ```
 
@@ -569,7 +623,7 @@ app.get("/api/products", async (req, res) => {
 - Cap `pageSize` at a maximum (e.g., 100) to prevent abuse
 
 ## Verification
-- Run tests: `npm test -- --grep "products"`
+- Run the project's test command for `src/routes/products.ts`
 - Manual check: `curl "http://localhost:3000/api/products?page=1&pageSize=5"` should return exactly 5 products with pagination metadata
 - Confirm: `curl "http://localhost:3000/api/products"` still works (uses defaults)
 ```

@@ -1,6 +1,6 @@
 # Tenet Observability — Rubric
 
-Detailed rubric for the observability dimension. Each check has a unique ID, detection strategy per language tier, severity mapping, and scoring impact.
+Detailed rubric for the observability dimension. Each check has a unique ID, detection strategy per language tier, severity mapping, and scoring impact. The project type decides which checks apply (see Applicability Rules). This file is the severity table.
 
 ## Scoring Formula
 
@@ -20,9 +20,11 @@ Info findings do NOT affect the score.
 
 | Condition | Severity | Score Impact |
 |---|---|---|
-| No structured logger imported anywhere in production code | major | -2 |
-| > 5 bare console/print calls in production files (non-test, non-script) | major | -2 |
-| 1-5 bare console/print calls in production files | minor | -0.5 each |
+| Server code logs free text and no structured logger is used anywhere | major | -2 |
+| Structured logger present, > 5 bare console/print calls bypass it (non-test, non-script) | major | -2 |
+| Structured logger present, 1-5 bare console/print calls bypass it | minor | -0.5 |
+| Library prints during normal use and the caller cannot turn it off | minor | -0.5 |
+| Worker logs JSON or objects through `console` | (no finding) | 0 |
 | Structured logger present and no bare console calls | (no finding) | 0 |
 
 **Detection by language:**
@@ -30,6 +32,7 @@ Info findings do NOT affect the score.
 | Language | Structured Loggers Recognized | Bare Output Patterns |
 |---|---|---|
 | TS/JS | winston, pino, bunyan, log4js, tslog, roarr, @nestjs/common Logger | console.log, console.warn, console.error, console.info |
+| TS/JS on Cloudflare Workers | `console.log({ ... })`, `console.log(JSON.stringify({ ... }))` | console calls with concatenated or template text |
 | Python | logging (stdlib), structlog, loguru, python-json-logger | print() |
 | Go | zap, zerolog, logrus, slog (stdlib) | fmt.Println, fmt.Printf, fmt.Print, log.Println |
 | Java | slf4j, log4j, logback, LoggerFactory | System.out.println, System.err.println |
@@ -49,17 +52,15 @@ Info findings do NOT affect the score.
 
 | Condition | Severity | Score Impact |
 |---|---|---|
-| Debug-level logging includes sensitive data (passwords, tokens, keys) | critical | -5 |
-| Error conditions logged with console.log/print (not error level) | major | -2 |
 | Non-error conditions logged with error level | minor | -0.5 |
 | Production config defaults to DEBUG log level | minor | -0.5 |
 
 **Detection patterns:**
 
-- **Sensitive data in debug logs:** Grep for `debug` log calls whose arguments include variable names containing `password`, `secret`, `token`, `key`, `auth`, `credential`, `apiKey`, `api_key`, `private`. Severity: critical.
-- **Errors at wrong level:** Scan `catch` / `except` / `recover` blocks for `console.log`, `print()`, `fmt.Println`, `logger.info`, `logger.debug` instead of `logger.error` or `logger.warn`. Severity: major.
 - **Noise at error level:** Scan for `logger.error` / `console.error` with messages like "started", "listening", "connected", "initialized", "ready". Severity: minor.
 - **Debug in prod config:** Check `.env`, `.env.production`, config files for `LOG_LEVEL=debug`, `DEBUG=*`, or `logging.level=DEBUG` without a clear dev-only marker. Severity: minor.
+
+Credentials or personal data in logs belong to `privacy-data`. Errors logged at the wrong level belong to `errors`.
 
 **Confidence:** native for TS/JS/Python/Go, heuristic for others.
 
@@ -74,8 +75,8 @@ Info findings do NOT affect the score.
 | Condition | Severity | Score Impact |
 |---|---|---|
 | Web server app with no correlation ID or tracing mechanism | major | -2 |
-| Tracing library imported but not wired into HTTP middleware | minor | -0.5 |
-| Non-server app (library, CLI) | (skip) | 0 |
+| Tracing library imported but never initialized, or the request ID never reaches the log lines | minor | -0.5 |
+| Worker, library, CLI, native app | (skip) | 0 |
 
 **What qualifies as trace propagation:**
 
@@ -88,7 +89,7 @@ Info findings do NOT affect the score.
 
 | Language | Libraries / Patterns |
 |---|---|
-| TS/JS | @opentelemetry/sdk-node, @opentelemetry/api, cls-hooked, express-request-id, dd-trace, newrelic |
+| TS/JS | @opentelemetry/sdk-node, @opentelemetry/api, hono/request-id, AsyncLocalStorage, cls-hooked, express-request-id, dd-trace, newrelic |
 | Python | opentelemetry-*, ddtrace, newrelic, structlog context binding, Django request ID middleware |
 | Go | go.opentelemetry.io/otel, opentracing, jaeger-client-go, context.Context propagation |
 | Other | Grep for opentelemetry, request.id, requestId, correlationId, X-Request-ID, traceparent |
@@ -106,8 +107,8 @@ Info findings do NOT affect the score.
 | Condition | Severity | Score Impact |
 |---|---|---|
 | Server app with > 3 routes and no metrics library | major | -2 |
-| Metrics library imported but applied to < 20% of route files | minor | -0.5 |
-| Library or CLI tool | (skip) | 0 |
+| Metrics library covers < 20% of route handlers and no middleware covers the rest | minor | -0.5 |
+| Worker, library, CLI, native app | (skip) | 0 |
 
 **What qualifies as metrics instrumentation:**
 
@@ -139,9 +140,9 @@ Info findings do NOT affect the score.
 | Condition | Severity | Score Impact |
 |---|---|---|
 | Server app with no health endpoint | major | -2 |
-| Health endpoint returns static 200 without checking dependencies | minor | -0.5 |
-| Health endpoint present with dependency checks | (no finding) | 0 |
-| Library or CLI tool | (skip) | 0 |
+| No endpoint or probe checks the dependencies the server needs (only a static 200 exists) | minor | -0.5 |
+| Static liveness endpoint plus a readiness endpoint with dependency checks | (no finding) | 0 |
+| Worker, library, CLI, native app | (skip) | 0 |
 
 **What qualifies as a health endpoint:**
 
@@ -173,7 +174,8 @@ A "smart" health endpoint is one that tests downstream dependencies (DB ping, ca
 | Long-running server with no SIGTERM/SIGINT handler | major | -2 |
 | Signal handler exists but does not drain connections (no server.close or equivalent) | minor | -0.5 |
 | Signal handler exists with proper drain logic | (no finding) | 0 |
-| Library or CLI tool | (skip — unless it's a long-running worker) | 0 |
+| Server run by uvicorn, gunicorn, SvelteKit `adapter-node` or `next start`, which drain on SIGTERM themselves | (no finding) | 0 |
+| Worker, library, CLI, native app | (skip) | 0 |
 
 **What qualifies as graceful shutdown:**
 
@@ -188,7 +190,7 @@ A "smart" health endpoint is one that tests downstream dependencies (DB ping, ca
 | Language | Signal Handling Patterns | Connection Draining Patterns |
 |---|---|---|
 | TS/JS | `process.on('SIGTERM', ...)`, `process.on('SIGINT', ...)` | `server.close()`, `app.close()` |
-| Python | `signal.signal(signal.SIGTERM, ...)`, `atexit.register(...)`, FastAPI `on_event("shutdown")`, Django `on_shutdown` | `server.shutdown()`, `loop.close()` |
+| Python | `signal.signal(signal.SIGTERM, ...)`, `atexit.register(...)`, FastAPI `lifespan` | `server.shutdown()`, `loop.close()` |
 | Go | `signal.Notify(ch, syscall.SIGTERM, ...)`, `os.Signal` | `http.Server.Shutdown(ctx)`, `listener.Close()` |
 | Other | Grep for SIGTERM, SIGINT, signal, shutdown, graceful, on_exit, atexit | Grep for close, shutdown, drain |
 
@@ -196,13 +198,55 @@ A "smart" health endpoint is one that tests downstream dependencies (DB ping, ca
 
 ---
 
+## OBS-07 to OBS-10: Cloudflare Workers
+
+**What it checks:** Whether logs, traces and readable stack traces exist for a deployed Worker.
+
+| ID | Condition | Severity | Score Impact |
+|---|---|---|---|
+| OBS-07 | Logs switched off (`observability.enabled: false` or `logs.enabled: false`) and no Logpush, Tail Worker, OpenTelemetry destination or error reporter | major | -2 |
+| OBS-08 | No `observability` key and no other sink: the repo does not show whether logs are kept | info | 0 |
+| OBS-09 | `observability.traces.enabled` is not `true` | info | 0 |
+| OBS-10 | Source maps not generated or not uploaded | minor | -0.5 |
+
+**Confidence:** native.
+
+---
+
+## OBS-11: CLI Output
+
+| Condition | Severity | Score Impact |
+|---|---|---|
+| Progress, warnings or errors go to stdout in a command whose stdout another program reads | minor | -0.5 |
+| Ordinary printing by a CLI | (no finding) | 0 |
+
+**Confidence:** native for TS/JS/Python/Go, heuristic for others.
+
+---
+
+## OBS-12 and OBS-13: Native and Desktop Apps
+
+| ID | Condition | Severity | Score Impact |
+|---|---|---|---|
+| OBS-12 | Failures are reported only through `print` in a released app | minor | -0.5 |
+| OBS-13 | Released app has no crash reporting: Mac app outside the App Store, Flutter app that does not forward Dart errors, Tauri or Electron app that reports nothing | minor | -0.5 |
+| | Swift app on the App Store or TestFlight without a crash reporter | (no finding) | 0 |
+
+**Confidence:** heuristic.
+
+---
+
 ## Applicability Rules
 
 | Condition | Result |
 |---|---|
-| Project is a library (no main entry point, only exports) | Skip OBS-04, OBS-05, OBS-06 |
-| Project is a CLI tool (commander, click, cobra) | Skip OBS-04, OBS-05 |
-| Project is a long-running worker (queue consumer) | Include OBS-06, skip OBS-05 |
+| Cloudflare Worker | OBS-01, OBS-02, OBS-07 to OBS-10 |
+| Other serverless function | OBS-01, OBS-02, OBS-03 |
+| Long-running server | OBS-01 to OBS-06 |
+| Queue consumer or daemon | OBS-01 to OBS-04, OBS-06 |
+| CLI tool | OBS-11 |
+| Native or desktop app | OBS-12, OBS-13 |
+| Library (no main entry point, only exports) | OBS-01, only for output it prints on its own |
 | Project has < 100 LOC production code | `applicable: false`, `score: null` |
 
 ## Dimension Metrics
@@ -221,6 +265,9 @@ The `metrics` object in the report should include:
   "health_endpoint_path": "/healthz",
   "health_checks_dependencies": true,
   "has_graceful_shutdown": false,
-  "project_type": "web-server | worker | cli | library"
+  "workers_logs": "on | off | unset | null",
+  "workers_traces": false,
+  "crash_reporting": "sentry | null",
+  "project_type": ["worker | serverless | server | consumer | cli | native | library"]
 }
 ```

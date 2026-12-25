@@ -1,0 +1,133 @@
+[
+  {
+    "id": "docs-readme-present",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "':(icase,glob)README*'",
+    "files": { "readme.rst": "x", "packages/api/README.md": "x" },
+    "expect": ["readme.rst"],
+    "reject": ["packages/api"]
+  },
+  {
+    "id": "docs-readme-age",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "git log -1 --format=%ct -- \"$f\"",
+    "block": true,
+    "files": { "README.md": "x" },
+    "expect": ["0\n"]
+  },
+  {
+    "id": "docs-security-policy",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "':(icase,glob)SECURITY.*'",
+    "files": { ".github/SECURITY.md": "x", "src/security.ts": "x" },
+    "expect": [".github/SECURITY.md"],
+    "reject": ["src/security.ts"]
+  },
+  {
+    "id": "docs-missing-scripts",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "(?:npm|pnpm|yarn|bun) run",
+    "block": true,
+    "files": {
+      "README.md": ["Run `npm run dev`, then `pnpm run db:setup`.", "```sh", "npm run build", "npm run -w api gone", "bun run bench.ts", "```"],
+      "CHANGELOG.md": "Removed `npm run legacy`.",
+      "package.json": "{\"scripts\": {\"dev\": \"vite\"}}",
+      "packages/api/package.json": "{\"scripts\": {\"build\": \"tsc\"}}"
+    },
+    "expect": ["db:setup\n"],
+    "reject": ["dev", "build", "legacy", "bench"]
+  },
+  {
+    "id": "docs-missing-targets",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "(?:make|just) \\K",
+    "block": true,
+    "files": {
+      "README.md": ["    $ make test", "Use `make deploy` to ship.", "Changes make things faster."],
+      "Makefile": ["VERSION := 1", "test: build", "\tgo test ./..."]
+    },
+    "expect": ["deploy\n"],
+    "reject": ["test", "things"]
+  },
+  {
+    "id": "docs-broken-links",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "hit=$(git ls-files -- \":(literal)$p\" \":(literal)$p.md\"",
+    "block": true,
+    "files": {
+      "README.md": ["[ok](docs/setup.md#run) [ok](docs/) [ok](https://example.com/x.md) [ok](#usage)", "[gone](docs/deploy.md)", "[issues](../../issues)", "<img src=\"docs/shot.png\">", "[ref]: ./LICENSE", "[ref2]: ./NOTICE", "[^1]: A footnote"],
+      "docs/setup.md": ["[up](../README.md) [no-ext](guide) [space](my%20notes.md)", "[gone](install.md)"],
+      "docs/guide.md": "x", "docs/my notes.md": "x", "LICENSE": "x"
+    },
+    "expect": ["README.md:2: docs/deploy.md", "README.md:4: docs/shot.png", "README.md:6: ./NOTICE", "docs/setup.md:2: install.md"],
+    "reject": ["README.md:1:", "README.md:3:", "README.md:5:", "README.md:7:", "docs/setup.md:1:"]
+  },
+  {
+    "id": "docs-missing-paths",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "$(dirname \"$f\")/$p",
+    "block": true,
+    "files": {
+      "AGENTS.md": ["The router is `src/router.ts`.", "Billing is in `src/billing/old.ts`.", "Run ./scripts/setup.sh first.", "See https://example.com/a/b.html and `src/**/*.ts`."],
+      "packages/api/README.md": "Entry point: `src/index.ts`",
+      "packages/api/src/index.ts": "x",
+      "src/router.ts": "x"
+    },
+    "expect": ["AGENTS.md:2: src/billing/old.ts", "AGENTS.md:3: scripts/setup.sh"],
+    "reject": ["AGENTS.md:1:", "AGENTS.md:4:", "packages/api"]
+  },
+  {
+    "id": "docs-agent-files",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "git ls-files -s --",
+    "block": true,
+    "files": { "AGENTS.md": "Run the tests.", "CLAUDE.md": "@AGENTS.md", "docs/agents.txt": "x" },
+    "expect": ["\tAGENTS.md", "\tCLAUDE.md", "CLAUDE.md:1:@AGENTS.md"],
+    "reject": ["agents.txt"]
+  },
+  {
+    "id": "docs-symbol-coverage",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "ext == \"swift\"",
+    "block": true,
+    "files": {
+      "server/a.ts": ["/** Adds a tax. */", "export function withTax() {}", "export const noDoc = 1", "export { x } from './b'", "export type { Y } from './b'", "/** */", "export class EmptyDoc {}", "/**", " * Saves.", " */", "export default async function save() {}"],
+      "web/B.tsx": "export interface Props {",
+      "main.go": ["// Total adds prices.", "func (c *Cart) Total() int {", "func (c *Cart) Clear() {", "func helper() {"],
+      "Sources/Cart.swift": ["/// A cart.", "@MainActor", "public struct Cart {", "  public func add() {}", "  func hidden() {}"],
+      "src/lib.rs": ["/// A cart.", "#[derive(Debug)]", "pub struct Cart;", "pub use inner::Thing;", "pub fn undocumented() {}"],
+      "Cart.java": "public class Cart {",
+      "server/a.test.ts": "export const inTest = 1"
+    },
+    "expect": ["server/a.ts:3:", "server/a.ts:7:", "web/B.tsx:1:", "main.go:3:", "Sources/Cart.swift:4:", "src/lib.rs:5:", "Cart.java:1:", "documented 5 of 12"],
+    "reject": ["a.ts:2:", "a.ts:4:", "a.ts:5:", "a.ts:11:", "main.go:2:", "main.go:4:", "Cart.swift:3:", "Cart.swift:5:", "lib.rs:3:", "lib.rs:4:", "inTest"]
+  },
+  {
+    "id": "docs-python-coverage",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "function done(d)",
+    "block": true,
+    "files": {
+      "api/cart.py": ["class Cart:", "    \"\"\"A cart.\"\"\"", "", "    def add(", "        self,", "        item: str,", "    ) -> None:", "        '''Adds an item.'''", "", "    def clear(self): pass", "", "    def _private(self):", "        pass", "", "async def load(a: int = 1):", "    return a", "", "def outer():", "    \"\"\"Doc.\"\"\"", "    def inner():", "        pass"],
+      "tests/test_cart.py": "def test_total(): pass"
+    },
+    "expect": ["api/cart.py:10:", "api/cart.py:15:", "documented 3 of 5"],
+    "reject": ["cart.py:1:", "cart.py:4:", "_private", "inner", "test_total"]
+  },
+  {
+    "id": "docs-adr",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "**/adrs/**",
+    "files": { "docs/ADR/0001-use-d1.md": "x", "docs/architecture.md": "x", "src/quadrant/a.ts": "x" },
+    "expect": ["docs/ADR/0001-use-d1.md", "docs/architecture.md"],
+    "reject": ["quadrant"]
+  },
+  {
+    "id": "docs-changelog",
+    "file": "skills/tenet-docs/SKILL.md",
+    "contains": "**/HISTORY.*",
+    "files": { "Changelog.md": "x", "docs/history.md": "x", "src/changes.d/a.ts": "x", "App/ChangeLogicalOperator.swift": "x" },
+    "expect": ["Changelog.md", "docs/history.md"],
+    "reject": ["changes.d", "ChangeLogical"]
+  }
+]
