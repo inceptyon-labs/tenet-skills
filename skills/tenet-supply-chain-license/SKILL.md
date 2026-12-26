@@ -58,6 +58,12 @@ Check for manifests and lockfiles: `package.json`, lockfiles, `pyproject.toml`, 
 git ls-files -- '*package.json' '*package-lock.json' '*pnpm-lock.yaml' '*yarn.lock' '*bun.lock*' '*pyproject.toml' '*requirements*.txt' '*poetry.lock' '*uv.lock' '*go.mod' '*go.sum' '*Cargo.toml' '*Cargo.lock' '*Package.swift' '*Package.resolved' '*Podfile' '*Podfile.lock' '*pubspec.yaml' '*pubspec.lock' '*Gemfile' '*Gemfile.lock' '*Dockerfile*' '*.dockerfile' '*compose*.y*ml' '.github/workflows/*' '*.npmrc' '*.yarnrc.yml' '*pnpm-workspace.yaml' '*bunfig.toml' ':!*node_modules/*' | head -80
 ```
 
+An Xcode, XcodeGen or Tuist project with Swift packages has a manifest too:
+
+```bash
+git grep -lP "XCRemoteSwiftPackageReference|^packages:|\.(package|remote)\(\s*url:" -- '*.pbxproj' '*project.yml' '*project.yaml' '*Project.swift'
+```
+
 If no dependency manifests, container files, or CI workflow files exist, mark `applicable: false`.
 
 **Project scale.** Classify the project per `shared/project-scale.md` before scoring anything. Findings
@@ -181,11 +187,52 @@ with a missing license share one finding that lists them.
 `MIT OR GPL-2.0` lets the user choose, so it is not a copyleft finding when one choice is permissive.
 `AND` means both apply.
 
+**Prebuilt libraries in an app.** A prebuilt framework can contain many other libraries, and its package often
+ships only its own license. MIT, BSD and Apache licenses ask for their text to go with every binary copy, so
+the app has to show them. Skip this for a project that is not an app people install. List the prebuilt
+libraries:
+
+```bash
+# Swift packages that download a prebuilt framework: name, repository, commit
+find . \( -name .git -o -name .build -o -name build -o -name DerivedData -o -name SourcePackages -o -name node_modules \) -prune -o -name Package.resolved -print0 |
+  xargs -0 jq -r '(.pins // .object.pins // [])[] | [(.identity // .package), (.location // .repositoryURL), .state.revision] | @tsv' | sort -u |
+  while IFS=$'\t' read -r name url commit; do
+    repo=$(printf '%s' "$url" | sed -nE 's#^.*github\.com[:/](.*)$#\1#p' | sed 's#\.git$##')
+    if [ -n "$repo" ] && manifest=$(curl -sf -m 20 "https://raw.githubusercontent.com/$repo/$commit/Package.swift"); then
+      if printf '%s\n' "$manifest" | grep -q '\.binaryTarget('; then printf '%s\t%s\t%s\tprebuilt\n' "$name" "$url" "$commit"; fi
+    else
+      printf '%s\t%s\t%s\tnot checked\n' "$name" "$url" "$commit"
+    fi
+  done
+```
+
+```bash
+# Prebuilt frameworks and libraries in the repository
+git ls-files | awk -F/ '{ path = ""; for (i = 1; i <= NF; i++) { path = path (i > 1 ? "/" : "") $i; if ($i ~ /\.(xcframework|framework|a|dylib)$/) { print path; next } } }' | sort -u
+# License texts in the repository, and app code that shows them
+git ls-files | grep -iE 'licen[cs]e|acknowledge?ment|third[-_ ]?party|notice|credits'
+git grep -liE "acknowledge?ments?|licen[cs]es|third[- ]party notices?" -- '*.swift' '*.m' '*.storyboard' '*.xib' '*.plist' '*.strings' '*.xcstrings'
+```
+
+The project's own `LICENSE` in the root is not a notice. For each prebuilt library that ships in the app,
+read its license file and find what is built into it: its documentation, the dependency list of the project it is
+built from (`DEPS`, `third_party/`), and the source paths left in the binary. A build leaves the binary under
+`SourcePackages/artifacts` or `.build/artifacts`. Set `binary` to it:
+
+```bash
+strings -a "$binary" | grep -oE '(third_party|third-party|external|vendor|deps)/[A-Za-z0-9_+.-]+' | sort | uniq -c | sort -rn | head -40
+```
+
+That list is partial. Name the libraries you confirmed, and say in `notes` that there can be more. A package
+that was `not checked`, or a library whose contents you could not find out, goes in `notes` too. It is not a
+finding when the license asks for no notice, or when the library is used only by tests or build tools.
+
 Also confirm the repository declares its own license — a `LICENSE`/`LICENSE.md`/`LICENCE`/`COPYING` file in the root, or a `license` field in the primary manifest (`package.json`, `pyproject.toml`, `Cargo.toml`, etc.). Without one, reuse terms are legally undefined ("all rights reserved" by default).
 
 Severity:
 - `major`: AGPL/GPL dependency appears in distributed proprietary product path without documented approval. First read the repository's own license: when the project is itself released under GPL or AGPL, a copyleft dependency under a compatible license is expected and is not a finding
 - `major`: runtime dependencies that declare no license
+- `minor`: an app ships a prebuilt library and shows no license text for it or for the libraries built into it. One finding that lists them all
 - `minor`: weak license metadata in dev-only dependencies; or a public/distributed project (git remote, published package, or open-sourced) has no LICENSE file and no license metadata
 - `info`: license policy file is missing; or a private/internal project has no LICENSE file
 

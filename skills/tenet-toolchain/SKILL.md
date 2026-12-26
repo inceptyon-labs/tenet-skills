@@ -147,7 +147,9 @@ ignores `.gitignore` and floods the results with build artifacts.
 
 An advisory in the first list and not in the second has `scope: "dev"`. If the package manager is not
 installed, rely on osv-scanner, which reads all of these lockfiles plus `Cargo.lock`,
-`Package.resolved`, `pubspec.lock`, `go.sum` and `uv.lock`.
+`Package.resolved`, `pubspec.lock`, `go.sum` and `uv.lock`. No scanner checks a Swift package pinned to a
+commit or branch, because it has no version: osv-scanner counts it as "unscannable" in its stderr.
+`tenet-dependencies` looks those up.
 
 **pip-audit** audits the machine's own environment when given no input. Always pass the project:
 `pip-audit -r requirements.txt -f json`, or `pip-audit . -f json` for a `pyproject.toml`. With neither,

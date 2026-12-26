@@ -24,6 +24,8 @@ When several tools report the same CVE for the same package, emit one finding wi
 3. `pip-audit.json` — Python
 4. `trivy.json`, `grype.json` — broad but sometimes less detailed
 
+None of them checks a Swift package pinned to a commit or branch. Step 1c looks those up in OSV.
+
 ### Unmaintained Packages
 
 | Rule | Pattern | Severity | Confidence | Notes |
@@ -70,6 +72,7 @@ HTTP clients, date/time libraries, validation libraries, utility belts, logging 
 | DEP-040 | 3+ major versions behind | major | heuristic | High migration debt |
 | DEP-041 | 2 major versions behind | minor | heuristic | Growing migration debt |
 | DEP-042 | 1 major version behind | info | heuristic | Normal, may be intentional |
+| DEP-043 | Swift package on a commit or branch that is not a release, while the package has releases | info | heuristic | A commit that is a release tag is not a finding: compare that release |
 
 A package that already has a CVE finding gets no second finding here: the fix is the same upgrade.
 

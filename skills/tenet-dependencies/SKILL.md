@@ -78,6 +78,11 @@ git ls-files -- \
   ':(glob)**/pom.xml' ':(glob)**/build.gradle*' ':(glob)**/libs.versions.toml' ':(glob)**/Gemfile*' ':(glob)**/composer.*' ':(glob)**/*.csproj'
 ```
 
+```bash
+# Swift packages declared by an Xcode, XcodeGen or Tuist project, which has no Package.swift
+git grep -lP "XCRemoteSwiftPackageReference|^packages:|\.(package|remote)\(\s*url:" -- '*.pbxproj' '*project.yml' '*project.yaml' '*Project.swift'
+```
+
 If no manifest files are found, mark the dimension as `applicable: false` and write a minimal report.
 
 ### Step 1: Known CVE Detection
@@ -129,6 +134,53 @@ the lockfile:
 instead of the project.
 
 Parse the output using the same mapping as 1a. Tag these findings with `"confidence": "deterministic"` since the tool output is authoritative.
+
+#### 1c: Swift Packages Pinned to a Commit
+
+The scanners look a Swift package up by version. `Package.resolved` has no version for a package pinned
+to a commit or a branch, so they skip it and report nothing, even when that commit has known
+vulnerabilities. This looks those packages up by commit, and shows how far every Swift package is behind
+its latest release:
+
+```bash
+# name, version or release tag, latest release, advisories ("-": has a version, so the scanners checked it), repository, commit
+osv() { reply=$(curl -sf -m 20 https://api.osv.dev/v1/query -d "$1") && printf '%s' "$reply" | jq -r '(.vulns // [])[] | ([.id] + (.aliases // []) | map(select(startswith("CVE-")))[0]) // .id'; }
+find . \( -name .git -o -name .build -o -name build -o -name DerivedData -o -name SourcePackages -o -name node_modules \) -prune -o -name Package.resolved -print0 |
+  xargs -0 jq -r '(.pins // .object.pins // [])[] | [(.identity // .package), (.location // .repositoryURL), .state.revision, (.state.version // "-")] | @tsv' | sort -u |
+  while IFS=$'\t' read -r name url commit version; do
+    tags=$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -oBatchMode=yes' git ls-remote --tags --sort=-v:refname -- "$url" 2>/dev/null </dev/null | sed -e 's#refs/tags/##' -e 's/\^{}$//')
+    latest=$(printf '%s\n' "$tags" | awk '$2 ~ /^v?[0-9]+(\.[0-9]+)*$/ {print $2; exit}')
+    advisories=-
+    if [ "$version" = - ]; then
+      version=$(printf '%s\n' "$tags" | awk -v commit="$commit" '$1 == commit && $2 ~ /^v?[0-9]+(\.[0-9]+)*$/ {print $2; exit}')
+      repo=$(printf '%s' "$url" | sed -E 's#^(https?://|ssh://)?([^@/]*@)?##; s#:#/#; s#\.git$##')
+      if ids=$(osv "{\"commit\":\"$commit\"}" && { [ -z "$version" ] || osv "{\"version\":\"${version#v}\",\"package\":{\"name\":\"$repo\",\"ecosystem\":\"SwiftURL\"}}"; }); then
+        advisories=$(printf '%s\n' "$ids" | sort -u | paste -sd, -)
+      else
+        advisories="not checked"
+      fi
+    fi
+    [ -n "$version" ] || version=$([ -n "$latest" ] && echo "no release at this commit" || echo unknown)
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$version" "${latest:-unknown}" "${advisories:-none}" "$url" "$commit"
+  done
+```
+
+It also reads an ignored `Package.resolved`: XcodeGen and Tuist projects ignore the generated project
+that holds it. When there is none on disk, take the repository and the commit or version from the manifest:
+
+```bash
+git grep -nP "^\s*(url|github|revision|branch|version|exactVersion|majorVersion|minorVersion|minVersion|from|exact):|\.(package|remote)\(|repositoryURL = |^\s*(kind|revision|branch|version|minimumVersion) = " -- '*project.yml' '*project.yaml' '*Package.swift' '*Project.swift' '*.pbxproj'
+```
+
+- An advisory gets the severity of 1a and `"confidence": "deterministic"`. Read it at
+  `https://api.osv.dev/v1/vulns/<id>`.
+- A commit that is a release tag is a sound way to pin. Never report the pin itself, and do not suggest a
+  version range in its place.
+- `not checked`, or no answer from the repository, goes in `notes`. It is not a clean result.
+- A package with a `.binaryTarget(` in its `Package.swift` wraps another project, and the advisories are
+  filed against that project (WebRTC's against Chrome). `none` says nothing about it: put the name in `notes`
+  as prebuilt and not checked. How far it is behind (Step 5) is the best sign of missing security fixes.
+- When there are pins to a commit or branch, add a check "Swift packages pinned to a commit" with their number.
 
 ### Step 2: Unmaintained Package Detection
 
@@ -278,6 +330,20 @@ go list -m -u all 2>/dev/null
 cargo update --dry-run --verbose 2>&1 | grep 'available:'
 dart pub outdated --json 2>/dev/null
 ```
+
+#### Swift Packages
+
+The command in 1c prints the installed and the latest release. For a commit without a release tag, GitHub
+says how far it is behind the latest one (set `repo`, `latest` and `commit`):
+
+```bash
+curl -sf -m 20 "https://api.github.com/repos/$repo/compare/$latest...$commit" | jq -r '"\(.behind_by) commits behind, \(.ahead_by) ahead, from \(.merge_base_commit.commit.committer.date)"'
+```
+
+A commit or branch that is not a release is `info` (DEP-043): the fix is the release that contains it. Leave
+out a package that has no releases.
+
+#### What to Report
 
 Flag if the installed major version is **2+ majors behind** the latest (e.g., installed v3.x, latest v6.x). Skip a package that already has a CVE finding from Step 1: its fix is the same upgrade.
 

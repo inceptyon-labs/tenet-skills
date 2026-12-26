@@ -124,7 +124,7 @@ This step only prevents spawning subagents for dimensions that obviously cannot 
 | complexity | Never skipped |
 | solid | Never skipped |
 | performance | Never skipped |
-| dependencies | No manifest file tracked (`package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `Gemfile`, `pom.xml`, `build.gradle*`, `Package.swift`, `pubspec.yaml`, `composer.json`, `*.csproj`) |
+| dependencies | No manifest file tracked (`package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `Gemfile`, `pom.xml`, `build.gradle*`, `Package.swift`, `pubspec.yaml`, `composer.json`, `*.csproj`), **and** no Xcode, XcodeGen or Tuist project with Swift packages: `git grep -lE "XCRemoteSwiftPackageReference|^packages:|\.(package|remote)\(" -- '*.pbxproj' '*project.yml' '*Project.swift'` returns nothing |
 | debt | Never skipped |
 | testing | Never skipped |
 | docs | Never skipped |
@@ -135,7 +135,7 @@ This step only prevents spawning subagents for dimensions that obviously cannot 
 | observability | Never skipped |
 | build-ci | Never skipped: a missing CI config is itself a finding |
 | privacy-data | Rarely skipped. Skip only for pure libraries/CLIs with no user, account, email, customer, or profile tables/types (`git grep -lqiE "email|user_id|customer|profile|address|phone"` returns nothing) |
-| supply-chain-license | No dependency manifest, `Dockerfile`, Compose file, or `.github/workflows/` tracked |
+| supply-chain-license | No dependency manifest (Swift packages in an Xcode project count, see `dependencies`), `Dockerfile`, Compose file, or `.github/workflows/` tracked |
 | infra-cloud | No `*.tf`, `*.tfvars`, `Pulumi.*`, `serverless.y*ml`, `docker-compose*.y*ml`, `k8s/`, `helm/`, `*.yaml` under `deploy/`/`infra/`/`manifests/`, `wrangler.toml`, `wrangler.json`, `wrangler.jsonc`, `cloudflare.config.ts`, `compose*.y*ml`, `fly.toml`, `vercel.json`, `netlify.toml`, `app.yaml`, `cdk.json` |
 | database-migrations | No `migrations?/`, `drizzle/`, `drizzle.config.*`, `prisma/`, `alembic/`, `db/migrate/`, `*.sql`, `schema.prisma`, `schema.rb`, `*.xcdatamodeld` tracked, **and** no on-device store: `git grep -lE "import (SwiftData|CoreData|GRDB)|androidx\.room|package:(sqflite|drift|isar|hive)"` returns nothing |
 | release-ops | No `Dockerfile`, `.github/workflows/`, `wrangler.*`, `cloudflare.config.ts`, `tauri.conf.json`, `package.json` with a `publish`/`release` script, `fastlane/`, `*.xcodeproj`, `pubspec.yaml`, `Cargo.toml` with `[package]`, `setup.py`/`pyproject.toml` with a build backend |

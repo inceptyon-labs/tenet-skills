@@ -29,6 +29,7 @@ Findings marked *(scaled)* are `info` at `solo` scale (`shared/project-scale.md`
 | SCL-042 | Weak license metadata in dev-only dependencies | minor | deterministic / native |
 | SCL-043 | Public/distributed project has no LICENSE file or license metadata | minor | heuristic |
 | SCL-044 | License policy file missing, or private/internal project has no LICENSE file | info | heuristic |
+| SCL-045 | App ships a prebuilt library without the license text of it or of the libraries built into it, one finding for all. Contents that could not be found out go in `notes` | minor | native / heuristic |
 | SCL-050 | Recent commits are not cryptographically signed | info | heuristic |
 
 A workflow recorded in `.github/workflows/actions.lock` meets SCL-002 and SCL-004.

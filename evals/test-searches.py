@@ -23,6 +23,7 @@ Case format (a JSON array per file):
   reject    strings that must not appear in the output
   shells    default ["bash", "zsh"]; zsh is skipped when it is not installed
   needs     tools the command runs, e.g. ["cargo"]; the case prints SKIP when one is not installed
+  stubs     {"curl": "shell script"} commands that replace the real ones, so the case needs no network
 """
 import concurrent.futures
 import json
@@ -109,10 +110,10 @@ def make_repo(files=None, untracked=None):
     return repo
 
 
-def shell(name, script, cwd):
+def shell(name, script, cwd, env=ENV):
     args = [name, "-f", "-c", script] if name == "zsh" else [name, "-c", script]
     try:
-        r = subprocess.run(args, cwd=cwd, env=ENV, capture_output=True, text=True, timeout=30,
+        r = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=30,
                            errors="replace", stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return 124, "", "timed out after 30s"
@@ -156,11 +157,16 @@ def run_case(case):
         return []
     errors = []
     repo = make_repo(case["files"], case.get("untracked"))
+    stubs = tempfile.mkdtemp(prefix="tenet-stubs-")
     try:
+        write(stubs, {name: "#!/bin/sh\n" + body for name, body in case.get("stubs", {}).items()})
+        for name in case.get("stubs", {}):
+            os.chmod(os.path.join(stubs, name), 0o755)
+        env = {**ENV, "PATH": stubs + os.pathsep + ENV["PATH"]}
         for sh in case.get("shells", ["bash", "zsh"]):
             if not shutil.which(sh):
                 continue
-            _, out, err = shell(sh, found[0], repo)
+            _, out, err = shell(sh, found[0], repo, env)
             for want in case.get("expect", []):
                 if want not in out:
                     errors.append(f"{case['id']} [{sh}]: missing {want!r}\n      stdout: {out.strip()[:300]!r}\n      stderr: {err.strip()[:200]!r}")
@@ -169,6 +175,7 @@ def run_case(case):
                     errors.append(f"{case['id']} [{sh}]: must not print {bad!r}\n      stdout: {out.strip()[:300]!r}")
     finally:
         shutil.rmtree(repo, ignore_errors=True)
+        shutil.rmtree(stubs, ignore_errors=True)
     return errors
 
 
