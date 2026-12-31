@@ -463,3 +463,5 @@ If you've found a vulnerability, please follow the disclosure process in [SECURI
 ## License
 
 Released under the [MIT License](LICENSE). © 2026 jnew00.
+
+Made by [Inceptyon Labs](https://inceptyon.io).
